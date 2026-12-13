@@ -4,6 +4,8 @@ A single-player herd defense game built with TypeScript, Vite, and Three.js. Pro
 
 ## Play
 
+[Play Dino Rumble on GitHub Pages](https://signalwerk.github.io/new-year.2027/)
+
 Open **dist/index.html** in a WebGL 2 browser. The production build is a single offline HTML file containing the game, fonts, and third-party license notices. It makes no network requests. You can also put that file on a static host for a mobile-friendly link.
 
 - Tap **Play**, then drag left and right on the field. On desktop, you can use the mouse, arrow keys, or A and D. Hatchlings run automatically. A ×3 gate turns one hatchling into three.
@@ -31,6 +33,8 @@ npm run dev
 ```
 
 `npm run build` runs the TypeScript check and creates the standalone file. `npm run preview` serves the production build locally.
+
+The [GitHub Pages workflow](https://github.com/signalwerk/new-year.2027/actions/workflows/pages.yml) builds and tests every push using Node.js 24. Successful runs on `main` publish the contents of `dist/`. You can also run the workflow manually from the Actions tab.
 
 The battle simulation in `src/battle.ts` runs at 60 fixed updates per second. Rendering, input, and sound are separate from the simulation. `src/progress.ts` handles rewards and saves. The dinosaur models, terrain, and logo are created in code.
 
