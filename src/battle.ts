@@ -1,4 +1,5 @@
 import type { Save } from './progress.ts'
+import { challenges, hatchInterval, defenses, lanes, laneOf, lineup, planWave, price, rows, scoutLanes } from './tactics.ts'
 
 export type Unit = {
   x: number
@@ -14,101 +15,197 @@ export type Unit = {
   crossed: boolean
   drift: number
   enemy: boolean
+  lane: number
+  gift: number
+  leap: number
+  bite: number
 }
-export type Tower = { x: number; z: number; kind: number; rank: number; cool: number; angle: number }
+export type Tower = {
+  x: number
+  z: number
+  kind: number
+  rank: number
+  cool: number
+  angle: number
+  lane: number
+  hp: number
+  max: number
+  spent: number
+  fresh: boolean
+  recover: number
+  gold: boolean
+}
 export type Shot = { x: number; z: number; tx: number; tz: number; t: number; kind: number }
 export type Effect = {
   x: number
   z: number
-  type: 'hit' | 'spawn' | 'poof' | 'heart' | 'power' | 'gate' | 'finish' | 'build' | 'bonus' | 'stampede'
+  type:
+    | 'hit'
+    | 'spawn'
+    | 'poof'
+    | 'heart'
+    | 'power'
+    | 'gate'
+    | 'finish'
+    | 'build'
+    | 'bonus'
+    | 'stampede'
+    | 'fruit'
+    | 'smash'
+    | 'break'
+    | 'rotate'
+    | 'bite'
   label?: string
   unit?: Unit
 }
-export const gateZ = 4.15
-export const limit = 4.52
-export const towerCost = [4, 5, 7]
-export const gateRadius = 1.36
-export const lineup = (stage: number) => (stage % 4 === 3 ? 4 : 3)
-export const clamp = (n: number, a: number, b: number) => Math.max(a, Math.min(b, n))
+export const gateZ = 4.42
+const clamp = (n: number, a: number, b: number) => Math.max(a, Math.min(b, n))
+
 export class Battle {
   stage: number
   hero: number
   difficulty: number
   ranks: number[]
+  seed: number
   max: number
   hp: number
   waves: number
   wave = 1
-  intermission = 0
+  plan: ReturnType<typeof planWave>
+  picks: number[] = []
+  perks = new Set<number>()
   time = 0
   waveTime = 0
-  berries = 4
+  berries = 12
   score = 0
   streak = 0
   berryMeter = 0
   treasure = 0
   pickups = 0
+  progress = 0
+  credited = new Set<number>()
   pickup?: { x: number; z: number; life: number; heal: boolean }
   player = 0
   goal = 0
+  private nextDecision = 0
   cooldown = 0
   recharge: number
   active = 0
-  hatchTimer = 0
-  spawnTimer = 0
+  hatchTimer = .68
   groups = 0
   serial = 0
   ended: 'won' | 'lost' | '' = ''
   friends: Unit[] = []
   foes: Unit[] = []
   shots: Shot[] = []
-  gates = [
-    { x: -2.43, mult: 3 },
-    { x: 2.43, mult: 2 },
-  ]
-  towers: Tower[] = [-1, 1].flatMap((s) =>
-    [-3.88, 1.46].map((z) => ({ x: s * 5.64, z, kind: -1, rank: 0, cool: 0, angle: 0 })),
+  gates = [0, 1, 2]
+  charge = 3
+  resting = 0
+  harvest = 0
+  // The star belongs to a gate, so it follows rotations and the changing special.
+  boosted = 1
+  revision = 0
+  towers: Tower[] = lanes.flatMap((x, lane) =>
+    rows.map((z) => ({
+      x: x - 0.89,
+      z,
+      kind: -1,
+      rank: 0,
+      cool: 0,
+      angle: Math.PI,
+      lane,
+      hp: 0,
+      max: 0,
+      spent: 0,
+      fresh: true,
+      recover: 0,
+      gold: false,
+    })),
   )
   effect: (ev: Effect) => void = () => {}
-  constructor(save: Save) {
+  constructor(save: Save, seed = 0) {
     this.hero = save.selected
     this.stage = save.stage
+    this.seed = seed
     this.ranks = save.ranks.slice()
     this.difficulty = save.difficulty
-    this.max = this.hp = [15, 10, 8][this.difficulty] + this.ranks[1] * 2
+    this.max = this.hp = [20, 14, 9][this.difficulty] + this.ranks[1] * 2
     this.waves = lineup(this.stage)
     this.recharge = 12 - this.ranks[3] * 1.1
-    this.updateGates()
-    for (let j = -2; j <= 2; j++) this.invade(j * 1.087, 0, -4.76 - 0.538 * Math.abs(j))
-    this.spawnTimer = 1.44
+    this.plan = planWave(this.stage, this.wave, this.difficulty, seed)
+    this.gates[2] = this.plan.gate
+    if (this.difficulty === 0) this.berries += 4
+    if (this.difficulty === 2) this.berries -= 2
+    if (this.stage >= 7) this.berries += 2
+    if(this.stage>=10)this.berries+=3
+    // Star plots reward a different placement on each replay. One double-strength start.
+    if ([2, 5, 7, 9, 11].includes(this.stage)) {
+      const spot = (seed + this.stage) % 3
+      const row = this.stage === 2 ? 0 : (Math.floor(seed / 3) + this.stage) % 3
+      this.towers[spot * 3 + row].gold = true
+    }
+  }
+  get challenge() {
+    return challenges[this.stage]
+  }
+  get completed() {
+    return this.progress === this.challenge.goal
+  }
+  credit(key: (typeof challenges)[number]['key'], unique?: number) {
+    if (key !== this.challenge.key || this.completed) return
+    if (unique !== undefined) {
+      if (this.credited.has(unique)) return
+      this.credited.add(unique)
+    }
+    this.progress++
+  }
+  checkFormation() {
+    const key = this.challenge.key
+    if (this.completed || !(key === 'variety' || key === 'max')) return
+    const count =
+      key === 'max'
+        ? this.towers.filter((t) => t.rank === 3).length
+        : new Set(this.towers.filter((t) => t.rank).map((t) => t.kind)).size
+    this.progress = Math.min(this.challenge.goal, Math.max(this.progress, count))
   }
   get slowTime() {
     return this.hero === 2 && this.active > 0
   }
-  get duration() {
-    return 11.5 + this.stage * 0.32
-  }
-  get finalBoss() {
-    return this.stage % 4 === 3 && this.wave === this.waves
+  private remaining?:ReturnType<typeof scoutLanes>
+  get planning(){return !!this.remaining}
+  get forecast(){return this.remaining??this.plan.totals}
+  togglePlanning(){
+    if (this.ended||this.picks.length)return
+    this.remaining=this.planning?undefined:scoutLanes([
+      ...this.foes.filter(f=>f.hp>0),
+      ...this.plan.groups.slice(this.groups).flatMap(g=>g.units)
+    ])
   }
   get waveProgress() {
-    return this.intermission > 0 ? 0 : Math.min(1, this.waveTime / this.duration)
+    return Math.min(1, this.waveTime / this.plan.duration)
   }
-  get strength() {
-    return [0.71, 1, 1.145][this.difficulty]
+  get burst() {
+    return 4 + Number(this.perks.has(1)) + (this.boosted === 0 ? 2 : 0)
   }
-  updateGates() {
-    const a = this.stage
-    const t = this.time * (0.72 + 0.062 * a)
-    const flip = (this.wave + Math.floor(a / 2)) % 2 === 0
-    this.gates.forEach((g, i) => {
-      const s = i === 0 ? -1 : 1
-      g.x =
-        s * (2.485 + (a === 0 ? 0 : Math.sin(t + (a % 3 === 1 ? i * Math.PI : 0)) * (a < 4 ? 0.72 : 1.012)))
-      g.mult = i === Number(flip) ? (a % 4 === 2 ? 4 : 3) : 2
-    })
+  get harvestGoal() {
+    return this.perks.has(6) ? 2 : 3
   }
-  launch(x: number, z: number, hp: number, crossed: boolean, drift = 0) {
+  get spawnTimer() {
+    return (this.plan.groups[this.groups]?.at ?? Infinity) - this.waveTime
+  }
+  rotate() {
+    if (this.ended || this.picks.length) return false
+    this.gates.unshift(this.gates.pop()!)
+    this.effect({ x: 0, z: gateZ, type: 'rotate' })
+    return true
+  }
+  boost(lane:number) {
+    if(this.ended||this.picks.length||this.gates[lane]===undefined)return false
+    this.boosted=this.gates[lane]
+    this.effect({x:lanes[lane],z:gateZ,type:'gate'})
+    return true
+  }
+  launch(x: number, z: number, hp: number, crossed: boolean, drift = 0, gift = -1) {
     this.friends.push({
       x,
       z,
@@ -117,28 +214,31 @@ export class Battle {
       id: this.serial++,
       enemy: false,
       kind: this.hero,
-      speed: 4.57,
+      speed: 4.65,
       slow: 0,
       hit: 0,
       crossed,
       size: hp > 1 ? 0.72 : 0.568,
       drift,
+      lane: laneOf(x),
+      gift,
+      leap: 0,
+      bite: 0,
     })
   }
-  invade(x: number, kind: number, z: number, boss = false) {
-    const w = this.wave - 1,
-      a = this.stage
-    const size = boss ? 1.78 : kind === 1 ? 0.632 : kind === 2 ? 1.055 : 0.767
-    const upgraded = this.difficulty === 2
-    const grunt =
-      1 + Number(a >= 2 && (this.groups % 3 === 0 || a >= 4)) + Number(a >= 6 && this.groups % 2 === 0)
-    const hp = boss
-      ? 21 + a * 1.31
-      : kind === 2
-        ? 5 + Math.floor(a / 3)
-        : kind === 1
-          ? 1 + Number(a >= 5)
-          : grunt + Number(upgraded && (a <= 4 || this.groups % 3 === 0))
+  invade(x: number, kind: number, z: number) {
+    const a = this.stage
+    const size = [0.74, 0.635, 1.08, 0.91, 0.81, 1.68][kind]
+    const veteran = a >= 3 && (this.groups % 3 !== 1 || a >= 7)
+    const hp =
+      [
+        1 + Number(veteran) + Number(a >= 8 && this.groups % 3 === 0),
+        1 + Number(a >= 4 && this.difficulty !== 0),
+        5 + Math.floor(a / 3),
+        3 + Math.floor(a / 6),
+        2 + Number(a >= 10),
+        27 + 1.74 * a,
+      ][kind] + Number(this.difficulty === 2 && this.groups % 3 === 1)
     this.foes.push({
       x,
       z,
@@ -150,57 +250,116 @@ export class Battle {
       enemy: true,
       crossed: false,
       speed:
-        (1.42 + 0.057 * a + w * 0.116) *
-        (kind === 1 ? 1.41 : kind === 2 ? 0.718 : 1) *
-        (this.difficulty === 0 ? 0.83 : upgraded ? 1.09 : 1),
+        (1.49 + 0.053 * a + (this.wave - 1) * 0.089) *
+        [1, 1.59, 0.74, 0.89, 1.16, 0.62][kind] *
+        [0.68, 0.82, 0.97][this.difficulty],
       slow: 0,
       hit: 0,
       drift: 0,
+      lane: laneOf(x),
+      gift: -1,
+      leap: 0,
+      bite: 0,
     })
   }
   spawnGroup() {
-    const a = this.stage,
-      w = this.wave - 1,
-      k = this.groups++
-    const spots = [-2.61, 2.81, -1, 3.65, -3.74, 0.51, -2.03, 2.26]
-    const lane = spots[(k * [1, 3, 5][a % 3] + w + a * 3) % 8]
-    const count = 2 + (a >= 2 ? 1 : 0) + Number(k % 3 === 1) + Number(a >= 5 && k % 3 !== 0)
-    const speedy = (a > 0 || w > 0) && (k + w) % 4 === 2
-    const heavy = (a >= 2 || w === 2) && (k + w + 1) % (a >= 5 ? 3 : 4) === 0
-    if (k === 2 || k === 7) {
-      const x = this.gates[(this.wave + a + Number(k === 2)) % 2].x
-      this.pickup = { x, z: 1.18, life: 4.7, heal: this.hp <= this.max - 2 && k === 7 }
+    const k = this.groups++
+    const spots = [0, 0, 0]
+    const pack = this.plan.groups[k]
+    for (const { lane, kind } of pack.units) {
+      const j = spots[lane]++
+      this.invade(lanes[lane] + 0.49 + [0, 0.54, -0.44, 0.1][j % 4], kind, -8.47 - j * 0.696)
     }
-    if (this.finalBoss && k === 2) this.invade(0, 2, -8.12, true)
-    for (let i = 0; i < count; i++) {
-      const offset = (i - (count - 1) / 2) * 0.924
-      const split = a >= 3 && (k + a) % 4 === 0 && i === 0
-      this.invade(
-        clamp(split ? -lane : lane + offset, -4.55, 4.55),
-        heavy && i === 1 ? 2 : speedy ? 1 : 0,
-        -8.6 - Math.abs(offset) * 0.78,
-      )
+    const second = k === this.plan.groups.length - 3
+    if (k === 1 || second) {
+      const lane = (this.wave + this.stage + this.seed + (second ? 1 : 0)) % 3
+      this.pickup = { x: lanes[lane] + 0.43, z: 0.64, life: 4.65, heal: this.hp <= this.max - 2 && second }
     }
-    this.spawnTimer += (1.18 - w * 0.094 - 0.021 * a) / this.strength
   }
   build(i: number, kind: number) {
-    const tower = this.towers[i]
-    const cost = towerCost[tower.rank]
-    if (this.ended || !cost || this.berries < cost) return false
+    const t = this.towers[i]
+    if (!t || !defenses[kind] || this.ended || this.picks.length || (t.rank && t.kind !== kind)) return false
+    const cost = price(kind, t.rank)
+    if (!cost || this.berries < cost) return false
     this.berries -= cost
-    tower.rank++
-    tower.kind = kind
-    tower.cool = 0
-    this.effect({ x: tower.x, z: tower.z, type: 'build', label: 'Lv. ' + tower.rank })
+    t.spent += cost
+    t.rank += t.gold && t.rank === 0 ? 2 : 1
+    t.recover = 0
+    t.kind = kind
+    t.max = defenses[kind].life + (t.rank - 1) * (kind === 2 ? 6 : 3) + (this.perks.has(5) ? 5 : 0)
+    t.hp = t.max
+    t.cool = kind === 3 ? [0, 4.5, 2.8, 1.94][t.rank] : 0
+    if (this.waveTime > 0) t.fresh = false
+    if (this.waveTime > 0) this.checkFormation()
+    this.revision++
+    this.effect({ x: t.x, z: t.z, type: 'build', label: 'Lv. ' + t.rank })
     return true
   }
+  refund(t: Tower) {
+    return t.fresh ? t.spent : Math.floor(t.spent / 2)
+  }
+  clear(t: Tower) {
+    Object.assign(t, { rank: 0, kind: -1, hp: 0, max: 0, spent: 0, fresh: true, angle: Math.PI })
+    this.revision++
+  }
+  sell(i: number) {
+    const t = this.towers[i]
+    if (!t?.rank || this.ended || this.picks.length) return false
+    this.berries += this.refund(t)
+    this.clear(t)
+    return true
+  }
+  pick(id: number) {
+    if (!this.picks.includes(id)) return false
+    this.picks = []
+    this.perks.add(id)
+    if (id === 0) this.berries += 6
+    if (id === 3) this.recharge *= 0.7
+    if (id === 4) this.hp = Math.min(this.max, this.hp + 4)
+    if (id === 6) this.harvest = Math.min(this.harvest, 1)
+    for (const t of this.towers)
+      if (t.rank) {
+        if (id === 5) {
+          t.hp += 5
+          t.max += 5
+        }
+        if (id === 4) t.hp = t.max
+      }
+    return true
+  }
+  nextWave() {
+    this.wave++
+    this.plan = planWave(this.stage, this.wave, this.difficulty, this.seed)
+    this.gates = this.gates.map((k) => (k >= 2 ? this.plan.gate : k))
+    if(this.boosted>=2)this.boosted=this.plan.gate
+    this.waveTime = this.groups = this.nextDecision = this.active = this.cooldown = 0
+    this.hatchTimer=.68
+    this.charge = 3
+    this.resting = 0
+    this.berries += 3
+    this.pickup = undefined
+    this.pickups = 0
+    this.friends = []
+    this.shots = []
+    for (const t of this.towers) t.hp = Math.min(t.max, t.hp + 2)
+    // Offer one immediate rescue or cash injection, plus two lasting specializations.
+    const options = [1, 2, 3, 5, 6, 7, 8].filter((n) => !this.perks.has(n))
+    const index = (this.seed + this.stage * 3 + this.wave * 2) % options.length
+    this.picks = [this.hp < this.max ? 4 : 0, options[index], options[(index + 3) % options.length]]
+  }
   power() {
-    if (this.ended || this.cooldown > 0 || this.intermission > 0) return false
+    if (this.planning || this.ended || this.cooldown > 0 || this.picks.length) return false
     this.cooldown = this.recharge
-    this.active = [0.72, 4, 4, 5][this.hero]
+    this.active = [0.72, 4, 3.5, 5][this.hero]
+    if (this.hero === 1 || this.hero === 3)
+      for (const x of lanes) {
+        this.launch(x + 0.44, gateZ - 0.12, this.hero === 1 ? 3 : 1, true, 0, this.hero === 1 ? 4 : -1)
+        if (this.hero === 3) this.launch(x + 0.64, gateZ - 0.25, 1, true)
+      }
     if (this.hero === 0 || this.hero === 2)
-      for (const foe of this.foes) {
-        if (!this.hero) foe.z = Math.max(-9, foe.z - 2)
+      for (const foe of this.foes.slice()) {
+        if (!this.hero) foe.z = Math.max(-9, foe.z - 1.6)
+        else if (foe.kind === 3) this.credit('chill', foe.id)
         this.hit(foe, this.hero ? 1 : 2)
       }
     this.effect({
@@ -216,13 +375,22 @@ export class Battle {
   }
   hit(foe: Unit, damage: number) {
     if (foe.hp <= 0) return
+    const rally = foe.kind === 5 && foe.hp > foe.max / 2
     foe.hp -= damage
+    if (rally && foe.hp <= foe.max / 2) {
+      for (const [i, x] of lanes.entries())
+        if (i !== foe.lane) {
+          this.invade(x + 0.43, this.stage === 3 ? 1 : this.stage === 7 ? 3 : 4, -7.42)
+        }
+      this.effect({ x: foe.x, z: foe.z, type: 'bonus', label: 'Backup!' })
+    }
     foe.hit = 0.19
     if (foe.hp > 0) {
       this.effect({ ...foe, type: 'hit' })
       return
     }
     this.streak++
+    if (foe.kind === 4 && foe.leap === 0) this.credit('glide')
     this.points(25 + Math.min(15, Math.floor(this.streak / 4)) + (foe.size > 1.5 ? 350 : 0))
     if (++this.berryMeter >= 8) {
       this.berries++
@@ -241,149 +409,272 @@ export class Battle {
             : undefined,
     })
   }
+  // Small hits bounce off armor. Ice, blasts and piercing runners work together.
+  strike(f: Unit, damage: number, pierce = false) {
+    const armor = f.kind === 3 && !pierce && !f.slow && !this.slowTime
+    this.hit(f, damage * (armor ? 0.5 : 1))
+  }
   fire(dt: number) {
-    for (const tower of this.towers) {
-      if (!tower.rank) continue
-      tower.cool -= dt
-      if (tower.cool > 0) continue
-      let victim: Unit | undefined
-      for (const f of this.foes) {
-        if (f.hp <= 0 || Math.hypot(f.x - tower.x, f.z - tower.z) > 4.9 + tower.rank * 0.29) continue
-        if (!victim || f.z > victim.z) victim = f
+    for (const t of this.towers) {
+      if (!t.rank) continue
+      t.fresh = false
+      t.recover = Math.max(0, t.recover - dt)
+      if (t.kind === 2) continue
+      t.cool -= dt * (this.perks.has(2) ? 1.3 : 1)
+      if (t.cool > 0) continue
+      if (t.kind === 3) {
+        this.berries++
+        this.credit('grow')
+        t.cool = [0, 4.5, 2.8, 1.94][t.rank]
+        this.effect({ x: t.x, z: t.z, type: 'fruit', label: '+1' })
+        continue
       }
-      if (!victim) continue
-      tower.angle = Math.atan2(victim.x - tower.x, victim.z - tower.z)
-      this.shots.push({ x: tower.x, z: tower.z, tx: victim.x, tz: victim.z, t: 0, kind: tower.kind })
-      const power = (1 + this.ranks[2] * 0.15) * (1 + (tower.rank - 1) * 0.42)
-      if (tower.kind === 1) {
-        for (const f of this.foes)
-          if (Math.hypot(f.x - victim.x, f.z - victim.z) < 1.8) {
-            f.slow = 2.4
-            this.hit(f, power * 0.5)
+      let target: Unit | undefined
+      const lob = t.kind === 4
+      for (const f of this.foes) {
+        if (f.hp <= 0 || f.z < -9.25) continue
+        if (
+          lob
+            ? Math.abs(f.lane - t.lane) > 1 || Math.abs(f.z - t.z) > 6.4
+            : f.lane !== t.lane || f.z > t.z + 0.12
+        )
+          continue
+        if (!target || f.z > target.z) target = f
+      }
+      if (!target) continue
+      t.angle = Math.atan2(target.x - t.x, target.z - t.z)
+      this.shots.push({ x: t.x, z: t.z, tx: target.x, tz: target.z, t: 0, kind: t.kind })
+      const power = (1 + this.ranks[2] * 0.15) * (1 + (t.rank - 1) * 0.48)
+      if (t.kind === 0) this.strike(target, power)
+      else
+        for (const f of this.foes) {
+          if (Math.hypot(f.x - target.x, f.z - target.z) > (lob ? 2.07 : 1.78)) continue
+          if (f.hp <= 0) continue
+          if (lob) {
+            const cold = f.slow > 0 || this.slowTime
+            if (cold) this.credit('combo')
+            this.strike(f, power * (cold ? 2.9 : 1.75), true)
+          } else {
+            f.slow = 2.75
+            if (f.kind === 3) this.credit('chill', f.id)
+            this.hit(f, power * 0.58)
           }
-      } else this.hit(victim, power)
-      tower.cool = (tower.kind === 1 ? 2.11 : 1.35) - 0.112 * (tower.rank - 1)
+        }
+      t.cool = (lob ? 2.94 : t.kind === 1 ? 1.68 : 1.22) - 0.088 * (t.rank - 1)
     }
-    this.shots = this.shots.filter((s) => (s.t += dt * 4.5) < 1)
+    this.shots = this.shots.filter((s) => (s.t += dt * (s.kind === 4 ? 3 : 5)) < 1)
+  }
+  advance(f: Unit, dt: number) {
+    f.slow = Math.max(0, f.slow - dt)
+    f.hit = Math.max(0, f.hit - dt)
+    if (this.slowTime || f.hp <= 0) return
+    f.bite -= dt
+    const blocker = this.towers.find((t) => t.rank && f.lane === t.lane && f.z >= t.z - 0.925 && f.z < t.z)
+    if (blocker) {
+      if (f.kind === 4 && f.leap === 0) {
+        f.leap = 0.6
+      } else if (f.leap <= 0) {
+        if (f.bite <= 0 && blocker.recover === 0) {
+          blocker.recover = [0.62,0.40,0.28][this.difficulty]
+          const thorn = blocker.kind === 2
+          if (thorn) this.credit('thorns')
+          blocker.hp -= f.kind === 5 ? 4 : f.kind === 2 ? 2 : 1
+          f.bite = f.slow ? 1.34 : 0.85
+          this.effect({ x: blocker.x, z: blocker.z, type: 'bite' })
+          if (thorn || this.perks.has(5))
+            this.hit(f, (thorn ? 0.85 * blocker.rank : 0) + (this.perks.has(5) ? 0.45 : 0))
+          if (blocker.hp <= 0) {
+            this.clear(blocker)
+            this.effect({ x: blocker.x, z: blocker.z, type: 'break', label: 'Crunch!' })
+          }
+        }
+        return
+      }
+    }
+    // Form a short queue rather than hiding a pack inside the first dino.
+    if (
+      f.leap <= 0 &&
+      this.foes.some(
+        (other) =>
+          other !== f &&
+          other.lane === f.lane &&
+          other.hp > 0 &&
+          other.leap <= 0 &&
+          other.z > f.z &&
+          other.z - f.z < 0.52 &&
+          Math.abs(other.x - f.x) < 0.38,
+      )
+    )
+      return
+    if (f.leap > 0) {
+      f.z += dt * 3.48
+      f.leap -= dt
+      if (f.leap <= 0) f.leap = -1
+    } else f.z += dt * f.speed * (f.slow > 0 ? 0.43 : 1)
+    if (f.z > 7.62) {
+      this.hp = Math.max(0, this.hp - (f.kind === 5 ? 5 : f.kind === 2 ? 2 : 1))
+      f.hp = 0
+      this.streak = 0
+      this.effect({ x: f.x, z: f.z, type: 'heart', label: 'Oops!' })
+      if (this.hp <= 0) this.ended = 'lost'
+    }
+  }
+  cross(d: Unit) {
+    d.crossed = true
+    const gate = this.gates[d.lane]
+    d.gift = gate
+    if (gate === 0) this.resting = 0.64
+    if (gate === 0 && this.charge >= 1) {
+      this.charge--
+      this.credit('burst')
+      this.credit('lanes', d.lane)
+      for (let j = 1; j < this.burst; j++)
+        this.launch(d.x, gateZ + 0.19 * j, d.hp, true, [0, 3.8, -3.8, 1, -1.7, 3, -3][j], gate)
+    } else if (gate === 1) {
+      if (++this.harvest >= this.harvestGoal) {
+        this.harvest = 0
+        const amount=this.boosted===1?2:1
+        this.berries+=amount
+        this.credit('harvest')
+        this.effect({ x: d.x, z: gateZ, type: 'fruit', label: '+'+amount })
+      }
+    } else if (gate === 3) this.launch(d.x, gateZ + 0.28, d.hp, true, 3.8, gate)
+    else if (gate === 4) {
+      d.hp += 2
+      d.size = 0.81
+    }
+    if(gate>=2&&this.boosted===gate)this.launch(d.x,gateZ+.46,d.hp,true,-3.6,gate)
+    this.effect({ x: lanes[d.lane], z: gateZ, type: 'gate' })
+  }
+  run(d: Unit, dt: number) {
+    d.z -= d.speed * dt
+    if (!d.crossed && d.z <= gateZ) this.cross(d)
+    d.x += dt * d.drift
+    d.drift *= Math.exp(-dt * 6.7)
+    let target: Unit | undefined
+    let best = Infinity
+    for (const f of this.foes) {
+      if (f.hp <= 0 || f.lane !== d.lane || f.z < -9.1 || f.z > d.z + 0.91) continue
+      const dist = Math.abs(d.z - f.z)
+      if (dist < best) {
+        best = dist
+        target = f
+      }
+    }
+    if (target && best < 2.35) {
+      d.x += clamp(target.x - d.x, -dt * 3.16, dt * 3.16)
+      if (best < (target.size + d.size) * 0.51) {
+        if (d.gift === 2) {
+          for (const f of this.foes)
+            if (f !== target && f.lane === d.lane && Math.abs(f.z - target.z) < 1.8) this.hit(f, 1.1)
+          this.effect({ x: d.x, z: d.z, type: 'smash' })
+        }
+        if (d.gift === 3) {
+          target.slow = 2.33
+          if (target.kind === 3) this.credit('chill', target.id)
+        }
+        const damage = Math.min(target.hp, d.hp)
+        d.hp -= damage
+        this.strike(target, damage + (d.gift === 2 ? 0.6 : 0), d.gift === 2 || d.gift === 4)
+        if (d.hp <= 0) this.effect({ x: d.x, z: d.z, type: 'hit' })
+      }
+    }
+    const p = this.pickup
+    if (p && Math.abs(d.x - p.x) < 1.43 && Math.abs(d.z - p.z) < 0.75) {
+      if (p.heal) this.hp = Math.min(this.hp + 2, this.max)
+      else this.treasure += 3
+      this.points(80)
+      this.pickups++
+      this.effect({ x: p.x, z: p.z, type: 'bonus', label: p.heal ? '+2 hearts' : '+3 coins' })
+      this.pickup = undefined
+      if (this.pickups === (this.perks.has(8) ? 1 : 2)) {
+        this.credit('stampede')
+        this.credit('double')
+        for (const x of lanes)
+          for (let j = 0; j < 3; j++) this.launch(x + 0.19 + j * 0.27, 3.1 + 0.32 * j, 1, true)
+        this.effect({ x: 0, z: 1.7, type: 'stampede', label: 'Stampede!' })
+      }
+    }
+    if (d.z < -9.1) {
+      this.points(5)
+      d.hp = 0
+      this.effect({ x: d.x, z: d.z, type: 'finish' })
+    }
+  }
+  // Pick a destination for the next hatchling. Discount help already on its way
+  // and keep the same lane on close calls so the hero has time to run there.
+  private guard() {
+    const current=laneOf(this.goal)
+    const attention=[0,0,0], incoming=[0,0,0], support=[0,0,0]
+    let danger=false
+    for(const f of this.foes){
+      if(f.hp<=0)continue
+      const distance=7.62-f.z
+      const eta=distance/(f.speed*(f.slow>0?.43:1))
+      const urgent=eta<2.6
+      danger ||= urgent||f.z>2.8||f.kind===5&&f.z> -5
+      attention[f.lane]=Math.max(attention[f.lane],(urgent?32:0)+32/(eta+1))
+      incoming[f.lane]+=Math.min(f.hp,6)
+    }
+    if(!this.cooldown&&(danger||this.foes.length>=8))this.power()
+    for(const d of this.friends)if(d.z> -4.5)support[d.lane]+=d.hp
+    const next=this.plan.groups[this.groups]
+    if(next&&this.spawnTimer<1.4)for(const u of next.units)incoming[u.lane]+=.7
+    const prize=this.pickup?laneOf(this.pickup.x):-1
+    let best=-Infinity
+    for(const [lane,x] of lanes.entries()){
+      const need=incoming[lane]-support[lane]
+      let score=attention[lane]+clamp(need,-4,7)
+      if(need<=0&&attention[lane]<30)score*=.25
+      if(lane===prize&&support[lane]<1)score+=10
+      if(lane===current)score+=.8
+      if(this.gates[lane]===1)score+=1.1
+      if(score>best){
+        best=score
+        this.goal=x
+      }
+    }
   }
   step(dt: number) {
-    if (this.ended) return
+    if (this.planning || this.ended || this.picks.length) return
     this.time += dt
-    this.player += clamp(this.goal - this.player, -dt * 18, dt * 18)
     this.cooldown = Math.max(0, this.cooldown - dt)
     this.active = Math.max(0, this.active - dt)
-    this.updateGates()
-    if (this.intermission > 0) {
-      this.intermission = Math.max(0, this.intermission - dt)
-      return
-    }
+    this.resting = Math.max(0, this.resting - dt)
+    this.charge = Math.min(
+      3,
+      this.charge + dt * (this.perks.has(7) ? 2 : 1) * (this.resting > 0 ? 0.21 : 0.788),
+    )
     if (this.pickup && (this.pickup.life -= dt) <= 0) this.pickup = undefined
+    if (!this.waveTime) this.checkFormation()
     this.waveTime += dt
-    this.spawnTimer -= dt
-    if (this.waveTime < this.duration && this.spawnTimer <= 0) this.spawnGroup()
+    if (this.spawnTimer <= 0) this.spawnGroup()
+    if(this.waveTime >= this.nextDecision){
+      this.guard()
+      // Aim early enough to cross both lanes, even with faster hatching.
+      const interval=hatchInterval(this.ranks[0])
+      this.nextDecision=this.waveTime+Math.max(.67,this.hatchTimer+interval-.68)
+    }
+    this.player+=clamp(this.goal-this.player,-dt*10.5,dt*10.5)
     this.hatchTimer -= dt
     if (this.hatchTimer <= 0 && this.friends.length < 100) {
       const rush = this.hero === 1 && this.active > 0
-      this.launch(this.player, 6.61, rush ? 3 : 1, false)
-      this.hatchTimer += (0.558 - this.ranks[0] * 0.034) / (this.hero === 3 && this.active > 0 ? 3 : 1)
+      this.launch(lanes[laneOf(this.player)] + 0.43, 6.61, rush ? 3 : 1, false)
+      this.hatchTimer += hatchInterval(this.ranks[0]) / (this.hero === 3 && this.active > 0 ? 3 : 1)
       this.effect({ x: this.player, z: 6.61, type: 'spawn' })
     }
     this.fire(dt)
     for (const f of this.foes) {
-      f.slow = Math.max(0, f.slow - dt)
-      f.hit = Math.max(0, f.hit - dt)
-      if (f.hp <= 0) continue
-      if (!this.slowTime) {
-        f.z += dt * f.speed * (f.slow > 0 ? 0.43 : 1)
-        if (this.stage % 4 === 1 || f.kind === 1)
-          f.x = clamp(f.x + dt * 0.586 * Math.sin(f.id * 0.41 + this.time * 1.45), -4.55, 4.55)
-      }
-      if (f.z > 7.62) {
-        this.hp = Math.max(0, this.hp - (f.size > 1.5 ? 5 : f.kind === 2 ? 2 : 1))
-        f.hp = 0
-        this.streak = 0
-        this.effect({ x: f.x, z: f.z, type: 'heart', label: 'Oops!' })
-        if (this.hp <= 0) {
-          this.ended = 'lost'
-          return
-        }
-      }
+      this.advance(f, dt)
+      if (this.ended) return
     }
-    for (const d of this.friends) {
-      d.z -= d.speed * dt
-      if (!d.crossed && d.z <= gateZ) {
-        d.crossed = true
-        const gate = this.gates.find((g) => Math.abs(d.x - g.x) <= gateRadius)
-        if (gate) {
-          for (let j = 1; j < gate.mult; j++) {
-            this.launch(d.x, gateZ + 0.29 * j, d.hp, true, (j % 2 ? 1 : -1) * Math.ceil(j / 2) * 4.9)
-          }
-          this.effect({ x: gate.x, z: gateZ, type: 'gate' })
-        }
-      }
-      let target: Unit | undefined
-      let best = Infinity
-      for (const foe of this.foes) {
-        if (foe.hp <= 0 || foe.z < -9.1) continue
-        const dx = d.x - foe.x,
-          dz = d.z - foe.z
-        if (dz < -1.22 || dz > 4.25 || Math.abs(dx) > 1.77) continue
-        const distance = dx * dx + dz * dz
-        if (distance < best) {
-          best = distance
-          target = foe
-        }
-      }
-      d.x += dt * d.drift
-      d.drift *= Math.exp(-dt * 6.7)
-      if (target && Math.abs(d.drift) < 1.2) {
-        const reach = (target.size + d.size) * 0.566
-        if (best < reach * reach) {
-          const damage = Math.min(target.hp, d.hp)
-          d.hp -= damage
-          this.hit(target, damage)
-          if (d.hp <= 0) this.effect({ x: d.x, z: d.z, type: 'hit' })
-        } else if (d.crossed || target.z > 3.6) {
-          d.x += clamp(target.x - d.x, -dt * 4.7, dt * 4.7)
-          if (d.z - target.z < 0.58) d.z += dt * d.speed
-        }
-      }
-      d.x = clamp(d.x, -4.76, 4.76)
-      const p = this.pickup
-      if (p && Math.hypot(d.x - p.x, d.z - p.z) < 0.856) {
-        if (p.heal) this.hp = Math.min(this.hp + 2, this.max)
-        else this.treasure += 3
-        this.points(80)
-        this.effect({ x: p.x, z: p.z, type: 'bonus', label: p.heal ? '+2 hearts' : '+3 coins' })
-        this.pickup = undefined
-        if (++this.pickups === 2) {
-          // A wide formation joins the herd just past the gates.
-          for (let j = -4; j <= 4; j++) this.launch(j, 3.1 + Math.abs(j) * 0.16, 1, true)
-          this.effect({ x: 0, z: 1.7, type: 'stampede', label: 'Stampede!' })
-        }
-      }
-      if (d.z < -9.1) {
-        this.points(5)
-        d.hp = 0
-        this.effect({ x: d.x, z: d.z, type: 'finish' })
-      }
-    }
+    for (const d of this.friends) this.run(d, dt)
     this.friends = this.friends.filter((d) => d.hp > 0.001)
     this.foes = this.foes.filter((d) => d.hp > 0.001)
-    if (!this.foes.length && this.waveTime >= this.duration) {
+    if (!this.foes.length && this.waveTime >= this.plan.duration) {
       this.points(this.hp * 12 + 100)
-      if (this.wave === this.waves) {
-        this.ended = 'won'
-        return
-      }
-      this.wave++
-      this.waveTime = this.spawnTimer = this.groups = this.hatchTimer = 0
-      this.berries += 2
-      this.pickup = undefined
-      this.pickups = 0
-      this.intermission = 2.55
-      this.friends = []
-      this.shots = []
+      if (this.wave === this.waves) this.ended = 'won'
+      else this.nextWave()
     }
   }
 }

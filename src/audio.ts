@@ -50,6 +50,16 @@ export class Audio {
         this.tone(f, f * 1.86, 0.104, 0.054)
         break
       }
+      case 'rotate':
+        this.tone(295, 698, 0.19, 0.068, 'triangle')
+        break
+      case 'fruit':
+        this.tone(699, 880, 0.13, 0.041)
+        this.tone(988, 1200, 0.13, 0.032, 'sine', 0.09)
+        break
+      case 'break':
+        this.tone(261, 82, 0.26, 0.083, 'triangle')
+        break
       case 'gate':
         this.tone(780, 1353, 0.102, 0.022)
         break

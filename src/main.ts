@@ -5,7 +5,8 @@ import { clearGroup } from './shapes'
 import { makeDino } from './dino'
 import { Arena } from './arena'
 import { Audio } from './audio'
-import { Battle, clamp, limit, towerCost } from './battle.ts'
+import { Battle } from './battle.ts'
+import { defenses, enemyHints, gates, boostNames } from './tactics'
 import { heroes, load, outfitCost, reward, store, unlocked, upgradeCost } from './progress'
 import { icon } from './icons'
 import * as view from './views'
@@ -39,15 +40,17 @@ let mode: 'home' | 'ready' | 'playing' | 'ended' = 'home'
 let dialog = ''
 let appearance = { id: 0, skin: 0, hat: 0 }
 let site = 0
-let previous = -1,
+let scouting = 0
+let speedFactor = 1
+let boostNoteUntil=0
+let kit = -1,
   clock = 0,
   leftover = 0,
-  time = 0,
-  pointer = -1
+  time = 0
 let tips = true
 let guideBack = ''
 let cache = ''
-const keys = new Set<string>()
+
 const saveNow = () => {
   if (!store(save) && !get('storage-note')) {
     const n = document.createElement('div')
@@ -59,7 +62,6 @@ const saveNow = () => {
 function home() {
   dialog = ''
   ui.inert = false
-  pointer = -1
   mode = 'home'
   overlay.replaceChildren()
   arena?.dispose()
@@ -115,8 +117,6 @@ function portrait() {
 function modal(name: string) {
   if (name === 'guide') guideBack = dialog
   dialog = name
-  pointer = -1
-  keys.clear()
   const b = arena?.b
   switch (name) {
     case 'dinos':
@@ -128,6 +128,18 @@ function modal(name: string) {
       break
     case 'map':
       overlay.innerHTML = view.mapView(save)
+      break
+    case 'field':
+      overlay.innerHTML = view.fieldGuide(b!, Boolean(save.medals[b!.stage]))
+      break
+    case 'challenge':
+      overlay.innerHTML = view.challengeView(b!, Boolean(save.medals[b!.stage]))
+      break
+    case 'scout':
+      overlay.innerHTML = view.scout(b!, scouting)
+      break
+    case 'prize':
+      overlay.innerHTML = view.perkView(b!)
       break
     case 'guide':
       overlay.innerHTML = view.guide()
@@ -153,9 +165,11 @@ function lookAt(k: number) {
 function play() {
   modal('')
   arena?.dispose()
-  const b = new Battle(save)
+  const b = new Battle(save, unlocked(save) === 0 ? 0 : Math.floor(Math.random() * 90))
   leftover = 0
   mode = 'ready'
+  speedFactor = 1
+  boostNoteUntil=0
   ui.innerHTML = view.hud(b)
   arena = new Arena(b, save, ui, renderer)
   const a = arena
@@ -163,7 +177,7 @@ function play() {
     a.event(e)
     audio.effect(e.type)
   }
-  previous = 1
+  kit = -1
   cache = ''
   tips = b.stage === 0 && unlocked(save) === 0
   refresh(b)
@@ -171,14 +185,13 @@ function play() {
 function start() {
   if (mode !== 'ready') return
   mode = 'playing'
-  get('ready').hidden = true
+  kit = -1
+  refresh(arena!.b)
   audio.effect('wave')
 }
 function finish(b: Battle) {
   mode = 'ended'
-  pointer = -1
-  keys.clear()
-  const r = reward(save, b.ended === 'won', b.hp, b.max, b.score, b.treasure)
+  const r = reward(save, b.ended === 'won', b.hp, b.max, b.score, b.treasure, b.completed)
   saveNow()
   audio.effect(b.ended)
   ui.inert = true
@@ -208,72 +221,131 @@ function confetti() {
   }
 }
 function refresh(b: Battle) {
+  const waiting = mode === 'ready'
+  const boostNote=time<boostNoteUntil?'★ '+gates[b.boosted].name+' · '+boostNames[b.boosted]:''
   const status = [
+    b.progress,
     b.pickups,
     b.score,
     b.hp,
     b.wave,
     b.berries,
-    b.towers.map((t) => t.rank),
+    b.revision,
+    speedFactor,
+    b.boosted,
+    b.planning,
+    time<boostNoteUntil,
     Math.ceil(b.cooldown * 10),
-    b.intermission > 0,
     mode,
+    kit,
+    b.perks.size,
   ].join('-')
   if (status !== cache) {
     cache = status
+    const speed = ui.querySelector<HTMLButtonElement>('.speed')!
+    speed.textContent = speedFactor+'×'
+    speed.dataset.speed=String(speedFactor)
+    speed.setAttribute('aria-label','Game speed '+speedFactor+'×. Tap to change.')
     get('health').textContent = b.hp + '/' + b.max
-    const stamp = get('stamp')
-    stamp.hidden = b.pickups !== 1
-    stamp.textContent = 'Stampede 1 / 2'
+    const pickup = b.pickups === 1 && !b.perks.has(8)
+    const earned = Boolean(save.medals[b.stage])
+    get('stamp').hidden = waiting || (!pickup && earned)
+    get('stamp').textContent = pickup
+      ? 'Stampede 1 / 2'
+      : b.completed
+        ? 'Goal done!'
+        : 'Goal ' + b.progress + ' / ' + b.challenge.goal
     get('berries').textContent = String(b.berries)
-    get('wave').textContent = 'Wave ' + b.wave + ' / ' + b.waves
+    get('wave').textContent = (b.planning?'Planning · ':'Wave ')+ b.wave + ' / ' + b.waves
     get('score').textContent = b.score.toLocaleString()
-    const p = get('power')
-    p.textContent = b.cooldown > 0 ? Math.ceil(b.cooldown) + 's' : heroes[b.hero].power
-    const power = p.parentElement as HTMLButtonElement
-    power.disabled = b.cooldown > 0 || b.intermission > 0 || mode === 'ready'
-    power.style.setProperty('--charge', 100 * (1 - b.cooldown / b.recharge) + '%')
+    const plan=ui.querySelector<HTMLButtonElement>('.ability')!
+    plan.hidden=waiting
+    if(plan.dataset.planning!==String(b.planning)){
+      plan.dataset.planning=String(b.planning)
+      plan.className='press ability '+(b.planning?'lime':'blue')
+      plan.innerHTML=b.planning?icon('play')+'Resume':icon('pause')+'Plan'
+    }
+    get('charge').style.width=100*(1-b.cooldown/b.recharge)+'%'
+    ui.querySelector<HTMLButtonElement>('.launch')!.hidden = !waiting
+    get('ready').hidden = !waiting
+    ui.querySelectorAll<HTMLButtonElement>('.kit-card').forEach((el, i) => {
+      el.disabled = b.berries < defenses[i].cost
+      el.classList.toggle('active', kit === i)
+    })
+    if (waiting) {
+      const goal = ui.querySelector<HTMLButtonElement>('.challenge')!
+      goal.hidden = kit >= 0
+      goal.innerHTML = view.challengeLabel(b, earned)
+      get('hint').hidden = kit < 0
+      if (kit >= 0) get('hint').textContent = 'Tap a + to plant ' + defenses[kit].name
+      get('pack').textContent = b.plan.name
+      const star = b.towers.some((t) => t.gold && !t.rank)
+      get('advice').textContent =boostNote||(
+        b.stage===0 && b.wave === 1
+          ? heroes[b.hero].name+' guards for you. Tap + to plant.'
+          : star && b.wave === 1
+            ? '★ Star plots start at level 2'
+            : enemyHints[b.plan.hint])
+    }
+    const selected = defenses[kit]
+    const notesKey = [b.wave, b.perks.size, kit,b.boosted].join('-')
+    if (get('notes').dataset.key !== notesKey) {
+      get('notes').dataset.key = notesKey
+      get('notes-heading').textContent = selected ? 'Pick a plot' : 'Tap to boost'
+      get('notes').innerHTML = selected
+        ? '<div class="gate-rule">' +
+          icon(selected.icon) +
+          '<div><h4>' +
+          selected.name +
+          '</h4><p>' +
+          selected.info +
+          '</p></div></div>'
+        : view.gateGuide(b,true)
+    }
     for (const [i, t] of b.towers.entries()) {
-      const cost = towerCost[t.rank],
-        el = arena!.towerEls[i]
-      const cls = 'pad' + (cost > b.berries ? ' poor' : '') + (t.rank ? ' built' : '')
-      if (el.className !== cls || el.dataset.rank !== String(t.rank)) {
+      const el = arena!.towerEls[i]
+      const cls =
+        'pad' +
+        (!t.rank && t.gold ? ' gold' : '') +
+        (b.berries < 3 ? ' poor' : '') +
+        (t.rank ? ' built' : kit >= 0 ? ' placing' : '')
+      if (el.dataset.state !== cls + t.rank) {
+        el.dataset.state = cls + t.rank
         el.className = cls
-        el.dataset.rank = String(t.rank)
         el.setAttribute(
           'aria-label',
-          t.rank ? 'Upgrade level ' + t.rank + ' tower' : 'Build tower ' + (i + 1),
+          t.rank ? defenses[t.kind].name + ', level ' + t.rank : 'Build tower ' + (i + 1),
         )
-        el.innerHTML =
-          (t.rank ? '' : '<span class="plus">+</span>') +
-          '<span class="cost">' +
-          (cost ? icon('berry') + cost : 'Max') +
-          '</span>'
+        el.innerHTML = t.rank
+          ? '<span class="tower-life"></span><span class="tier">' + t.rank + '</span>'
+          : '<span class="plus">+</span>' + (t.gold ? icon('star') : '')
       }
     }
   }
-  if (previous !== b.wave) {
-    previous = b.wave
-    audio.effect('wave')
-    arena!.hero.cheer(b.time)
-  }
-  const banner = get('banner')
-  banner.hidden = b.intermission <= 0
-  if (!banner.hidden)
-    banner.textContent =
-      b.intermission > 1.38 ? 'Wave clear! +2 berries' : b.finalBoss ? 'Boss wave!' : 'Wave ' + b.wave
   get('progress').style.width = 100 * b.waveProgress + '%'
   const hint = get('tip')
   let message = ''
-  if (tips && b.wave === 1 && mode === 'playing') {
-    if (b.time >= 2.5 && b.time < 6 && !b.towers.some((t) => t.rank)) message = 'Tap a + to build a tower!'
-    else if (b.time >= 7 && b.time < 10.5 && b.cooldown === 0) message = 'Tap Mega roar or press Space!'
+  if (tips && b.wave === 1 && !waiting) {
+    if (b.time < 4) message = heroes[b.hero].name + ' guards all three lanes'
+    else if (b.time < 8) message = 'Tap a gate to move the boost star'
+    else if (b.time < 12) message = 'Tap Plan to freeze and build'
   }
+  if (b.planning)message='Paused · Plant or boost a gate'
+  if (!waiting&&boostNote)message=boostNote
+  if (kit >= 0 && !waiting) message = 'Tap a + to plant ' + defenses[kit].name
+  get('charge').parentElement!.hidden=waiting||!!message
   hint.hidden = !message
   if (hint.textContent !== message) hint.textContent = message
 }
+function plant(b: Battle, index: number, kind: number) {
+  if (b.build(index, kind)) {
+    kit = -1
+    modal('')
+    refresh(b)
+  }
+}
 function close() {
-  if (dialog === 'results' || dialog === '') return
+  if (dialog === 'results' || dialog === 'prize' || dialog === '') return
   if (dialog === 'guide') return modal(guideBack)
   modal('')
 }
@@ -378,19 +450,78 @@ function act(action: string) {
       }
       break
     }
-    case 'tower':
-      site = i
-      modal('tower')
+    case 'field':
+      modal('field')
       break
-    case 'build':
-      if (b && b.build(site, i)) {
-        arena!.rebuild()
+    case 'challenge':
+      modal('challenge')
+      break
+    case 'scout':
+      if (mode === 'ready'||b?.planning) {
+        scouting = i
+        modal('scout')
+      }
+      break
+    case 'pick':
+      if (b?.pick(i)) {
+        modal('')
+        mode = 'ready'
+        kit = -1
+        refresh(b)
+        audio.effect('bonus')
+      }
+      break
+    case 'kit':
+      kit = kit === i ? -1 : i
+      refresh(b!)
+      break
+    case 'sell':
+      if (b?.sell(site)) {
         modal('')
         refresh(b)
       }
       break
-    case 'power':
-      if (b && mode === 'playing') b.power()
+    case 'rotate':
+      if (b?.rotate()) refresh(b)
+      break
+    case 'favor':
+      if(b&&b.gates.includes(i))act('boost-'+b.gates.indexOf(i))
+      break
+    case 'boost':
+      if(b?.boost(i)){
+        boostNoteUntil=time+3.5
+        kit=-1
+        cache=''
+        refresh(b)
+      }
+      break
+    case 'plan':
+      if(b&&mode==='playing'){
+        b.togglePlanning()
+        boostNoteUntil=0
+        kit=-1
+        refresh(b)
+      }
+      break
+    case 'speed':
+      speedFactor = speedFactor===1?.5:speedFactor===.5?2:1
+      refresh(b!)
+      break
+    case 'start':
+      start()
+      break
+    case 'tower':
+      if (b && kit >= 0 && !b.towers[i].rank) {
+        plant(b, i, kit)
+        break
+      }
+      kit = -1
+      site = i
+      if (b) refresh(b)
+      modal('tower')
+      break
+    case 'build':
+      if (b) plant(b, site, i)
       break
   }
 }
@@ -398,9 +529,6 @@ document.addEventListener('click', (e) => {
   const button = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-act]')
   if (button && !button.disabled) act(button.dataset.act!)
 })
-function aim(x: number) {
-  if (arena) arena.b.goal = clamp(arena.toLane(x), -limit, limit)
-}
 canvas.addEventListener('pointerdown', (e) => {
   if (dialog || e.button !== 0) return
   audio.unlock()
@@ -430,18 +558,7 @@ canvas.addEventListener('pointerdown', (e) => {
         return
       }
     }
-  } else if (arena && pointer === -1) {
-    start()
-    pointer = e.pointerId
-    canvas.setPointerCapture(e.pointerId)
-    aim(e.clientX)
   }
-})
-canvas.addEventListener('pointermove', (e) => {
-  if (e.pointerId === pointer) aim(e.clientX)
-})
-canvas.addEventListener('lostpointercapture', (e) => {
-  if (e.pointerId === pointer) pointer = -1
 })
 window.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return
@@ -459,18 +576,17 @@ window.addEventListener('keydown', (e) => {
   }
   if (!arena) return
   audio.unlock()
-  if (['arrowleft', 'arrowright', 'a', 'd', ' ', 'enter'].includes(key)) {
-    if (key === 'enter' && document.activeElement instanceof HTMLButtonElement) return
+  if(key==='f')act('speed')
+  else if(key==='r')act('rotate')
+  else if(['1','2','3'].includes(key))act('boost-'+(Number(key)-1))
+  else if(key===' '||key==='enter'){
+    if(key==='enter'&&document.activeElement instanceof HTMLButtonElement)return
     e.preventDefault()
-    if (key === ' ' && mode === 'playing') arena.b.power()
-    start()
-    keys.add(key)
+    if(mode==='ready')start()
+    else act('plan')
   }
 })
-window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()))
 function pause() {
-  keys.clear()
-  pointer = -1
   if (mode === 'playing' && !dialog) modal('pause')
 }
 window.addEventListener('blur', pause)
@@ -489,21 +605,22 @@ function frame(ms: number) {
     return
   }
   const b = arena.b
-  if (mode === 'playing') {
+  if (mode === 'playing'&&!b.planning) {
     audio.music()
-    const dx =
-      Number(keys.has('arrowright') || keys.has('d')) - Number(keys.has('arrowleft') || keys.has('a'))
-    leftover += dt
+    leftover += dt * speedFactor
     while (leftover >= 1 / 60) {
-      if (dx) b.goal = clamp(b.goal + dx * 0.163, -limit, limit)
       b.step(1 / 60)
       leftover -= 1 / 60
     }
-    refresh(b)
   }
-  arena.render(mode === 'ready' ? 0 : dt, time)
+  refresh(b)
+  arena.render(dt, time)
   renderer.render(arena.scene, arena.camera)
-  if (b.ended) finish(b)
+  if (b.picks.length) {
+    audio.effect('wave')
+    arena.hero.cheer(arena.animationTime)
+    modal('prize')
+  } else if (b.ended) finish(b)
 }
 resize()
 home()

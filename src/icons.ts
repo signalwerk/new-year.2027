@@ -20,6 +20,13 @@ const paths: Record<string, string> = {
   tick: '<path fill="none" stroke-width="10" d="M10 31L26 47L54 16"/>',
   berry:
     '<path fill="#69dc3b" d="M32 28Q9 22 12 3Q26 2 31 15Q36 1 55 4Q55 23 32 28Z"/><circle cx="32" cy="39" r="21" fill="#fa376c"/><path d="M19 37Q20 28 28 28" stroke="#ffbfc4" fill="none"/>',
+  ice: '<path fill="#43d8fd" d="M32 3L50 32L32 60L13 32Z"/><path fill="#c5f8ff" d="M32 3V60L13 32Z"/><path fill="#74caff" d="M5 23L18 28L23 53L8 43ZM59 23L46 28L41 53L56 43Z"/>',
+  wall: '<path fill="#ad5c28" d="M5 27L16 8L27 27L38 5L57 26V56H5Z"/><path fill="#ffddb0" d="M5 27L16 8L27 27ZM27 27L38 5L57 26Z"/><rect x="2" y="42" width="60" height="11" rx="4" fill="#f39e41"/><path d="M17 33V37M38 33V37" stroke-width="6"/>',
+  bush: '<path fill="#57df38" d="M32 61Q-3 50 4 18Q22 19 27 33Q19 9 35 2Q51 17 36 35Q51 20 61 25Q61 53 32 61Z"/><g fill="#ff3771"><circle cx="26" cy="36" r="11"/><circle cx="43" cy="40" r="10"/><circle cx="31" cy="50" r="10"/></g>',
+  coco: '<circle cx="32" cy="32" r="27" fill="#a6532b"/><path fill="none" stroke="#e3984b" stroke-width="6" d="M11 30Q13 13 30 11"/><g fill="#542533" stroke="none"><circle cx="37" cy="29" r="5"/><circle cx="47" cy="19" r="4"/><circle cx="31" cy="16" r="4"/></g>',
+  boom: '<path fill="#ff6b24" d="M5 11L23 20L35 2L40 20L60 13L50 33L62 47L43 44L34 61L22 47L4 52L14 33Z"/><path fill="#ffeb38" stroke="none" d="M20 27L30 32L36 18L39 32L50 28L41 38L43 44L30 40L17 44L23 35Z"/>',
+  rotate:
+    '<path fill="none" d="M8 28A24 24 0 0 1 54 21M56 37A24 24 0 0 1 11 45" stroke-width="8"/><path d="M39 24L56 27L58 10M25 41L8 38L6 55" stroke-width="7" fill="none"/>',
   help: '<path d="M19 24C18 3 50 6 46 24Q45 29 32 36V40M32 52V53" stroke-width="8" fill="none"/>',
 }
 export function icon(name: string) {

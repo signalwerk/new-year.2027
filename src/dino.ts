@@ -241,6 +241,8 @@ export function hatchling(kind: number, skin: number, hat: number, foe = false) 
         ['#ff5943', '#b9203e', '#932b65', '#ffd477'],
         ['#f83390', '#8c1b68', '#ffbb17', '#ffe576'],
         ['#b954c8', '#711951', '#ff7542', '#ffe8a5'],
+        ['#6a77af', '#2c3464', '#dff3ff', '#fff3c6'],
+        ['#ffae23', '#ad4134', '#f66a25', '#fff3c6'],
       ][kind]
     : colors[skin]
   puff(g, base, 0, 0.52, -0.08, 0.83, 0.95, 1.06, 0.86, 8)
@@ -255,6 +257,15 @@ export function hatchling(kind: number, skin: number, hat: number, foe = false) 
     if (kind === 1) beam(g, ivory, [s * 0.38, 1.29, 0.46], [s * 0.44, 1.747, 0.777], 0.16, 0.02, 6)
     if (kind === 3) rock(g, spike, s * 0.636, 0.937, 0.015, 0.56, 0.47, 0.876)
   }
+  if (foe && kind === 3) {
+    puff(g, dark, 0, 1.39, 0.085, 1.44, 0.62, 1.28, 0.71, 8)
+    for (let i = -1; i <= 1; i++) puff(g, '#9dc6e9', i * 0.4, 1.56, 0.1, 0.412, 0.4, 1.16, 0.72, 8)
+  }
+  if (foe && kind === 4)
+    for (const s of sides) {
+      beam(g, '#ff842a', [s * 0.37, 1.04, 0], [s * 1.422, 1.47, -0.448], 0.31, 0.024, 5)
+      beam(g, '#fff0a1', [s * 0.414, 1.033, -0.131], [s * 1.12, 1.32, -0.727], 0.25, 0.021, 5)
+    }
   if (kind === 1) puff(g, dark, 0, 1.1, -0.062, 1.58, 1.44, 0.5, 0.94, 9 + 1)
   for (let k = 0; k < 4; k++)
     rock(g, spike, 0, 1.53 - 0.21 * k, 0.182 - 0.354 * k, 0.344, kind === 2 ? 0.776 : 0.406, 0.4)

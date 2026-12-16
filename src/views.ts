@@ -2,6 +2,7 @@ import { icon } from './icons'
 import { logo } from './logo'
 import { colors } from './dino'
 import {
+  challengeReward,
   difficulties,
   heroes,
   hats,
@@ -15,7 +16,8 @@ import {
   type Save,
   type reward,
 } from './progress'
-import { towerCost, type Battle } from './battle.ts'
+import type { Battle } from './battle.ts'
+import { counters, defenses, enemyNames, gates, boostNames, hatchInterval, lanes, laneNames, perks, price } from './tactics'
 
 export const btn = (action: string, label: string, cls = 'press', disabled = false, aria = '') =>
   `<button data-act="${action}" ${aria ? 'aria-label="' + aria + '"' : ''} class="${cls}" ${disabled ? 'disabled' : ''}>${label}</button>`
@@ -51,7 +53,7 @@ export function mapView(s: Save) {
         const i = j * 4 + k
         return btn(
           'level-' + i,
-          `<span class="level-no">${i > far ? icon('lock') : i + 1}</span><span>${title}</span>${stars(s.stars[i])}${s.records[i] ? '<small class="map-best">' + icon('trophy') + s.records[i].toLocaleString() + '</small>' : ''}`,
+          `<span class="level-no">${i > far ? icon('lock') : i + 1}${s.medals[i] ? icon('tick') : ''}</span><span>${title}</span>${stars(s.stars[i])}${s.records[i] ? '<small class="map-best">' + icon('trophy') + s.records[i].toLocaleString() + '</small>' : ''}`,
           'level' + (s.stage === i ? ' current' : ''),
           i > far,
           title + (i > far ? ', locked' : ', best ' + s.records[i]),
@@ -60,7 +62,7 @@ export function mapView(s: Save) {
       .join('')}</div></section>`,
       )
       .join('')}</div>
-    <p>Clear a level to open the next one. Keep every heart for 3 stars!</p>`,
+    <p>Keep every heart for 3 stars! Green checks mark completed bonus goals.</p>`,
     'wide',
   )
 }
@@ -75,7 +77,7 @@ export function upgradeView(s: Save) {
         const r = s.ranks[j],
           cost = upgradeCost(r)
         const values = [
-          Math.round(100 * (0.558 / (0.558 - r * 0.034) - 1)) + '%',
+          Math.round(100 * (hatchInterval(0)/hatchInterval(r) - 1)) + '%',
           r * 2 + ' hearts',
           r * 15 + '%',
           (12 - r * 1.1).toFixed(1) + ' sec',
@@ -102,7 +104,7 @@ export function dinoView(s: Save, k: number, skin: number, hat: number) {
     <div class="viewer">${circle('prev', 'next', 'Previous dinosaur')}<canvas width="420" height="420" id="portrait" aria-label="${hero.name}"></canvas>${circle('next', 'next', 'Next dinosaur')}</div>
     <div class="dots">${heroes.map((h, i) => btn('hero-' + i, '', i === k ? 'active' : '', false, h.name)).join('')}</div></div>
     <div class="details">
-      <div class="skill"><h3>${icon('bolt')}${hero.power}</h3><p>${hero.effect}</p></div>
+      <div class="skill"><h3>${icon('bolt')}${hero.power} · Auto</h3><p>${hero.effect}</p></div>
       <h4>Skin · ${skins[skin]}</h4>
       <div class="swatches">${skins.map((name, i) => btn('skin-' + i, `<i style="background:${colors[i][0]}">${i === skin ? icon('tick') : s.dyes.includes(i) ? '' : icon('lock')}</i>`, 'swatch', false, name)).join('')}</div>
       <h4>Accessory</h4>
@@ -122,7 +124,7 @@ export function settings(s: Save) {
     ${toggles(s)}
     <h3>Difficulty</h3>
     <div class="choices">${difficulties.map((name, i) => btn('difficulty-' + i, name, i === s.difficulty ? 'active' : '')).join('')}</div>
-    <p>${['Slower waves, extra hearts. Score ×0.75', 'Standard waves and hearts. Score ×1', 'Bigger waves, fewer hearts. Score ×1.5'][s.difficulty]}</p>
+    <p>${['Slower waves, extra hearts. Score ×0.75', 'Relaxed pace, 14 base hearts. Score ×1', 'Bigger waves, fewer hearts. Score ×1.5'][s.difficulty]}</p>
     ${btn('guide', 'How to play', 'press blue')}`,
     'settings',
   )
@@ -131,26 +133,100 @@ export function guide() {
   return screen(
     'How to play',
     `<div class="rules">
-    <p>${icon('heart')}<span>Guard your eggs! Keep raiders from crossing the dotted line.</span></p>
-    <p>${icon('dinos')}<span>Drag left or right, or use A and D. Hatchlings run automatically. Aim through ×3 to turn one into three!</span></p>
-    <p>${icon('berry')}<span>Tap a + pad to build a tower. Tap it again to upgrade. Earn a berry every 8 knockouts. Berries last one level.</span></p>
-    <p>${icon('bolt')}<span>Tap the power button or press Space. Save it for a crowd or a boss.</span></p>
-    <p>${icon('star')}<span>Finish with half your hearts for 2 stars, or all of them for 3. Collect both pickups in a wave to start a stampede!</span></p></div>`,
+    <p>${icon('dinos')}<span>Your dino guards all three lanes, collects pickups and uses its power automatically.</span></p>
+    <p>${icon('wall')}<span>Tap + to plant. Put Thorn logs in front of Poppers. Star plots give one free level.</span></p>
+    <p>${icon('pause')}<span>Tap Plan or press Space to freeze the wave. Scout a lane by tapping its count. Build and adjust gates until you’re ready.</span></p>
+    <p>${icon('star')}<span>Tap a gate to boost it. Your one free star can move anytime. Rotate the row with R or the Rotate button.</span></p>
+    <p>${icon('berry')}<span>Harvest and every 8 knockouts earn berries. Two pickups call a stampede. F changes game speed.</span></p>
+  </div>`,
+  )
+}
+export function scout(b: Battle, lane: number) {
+  const { counts, kind } = b.forecast[lane]
+  const rows = counts.map((count, i) => ({ count, i })).filter((row) => row.count)
+  rows.sort((a, c) => Number(c.i === kind) - Number(a.i === kind) || c.count - a.count)
+  return screen(
+    b.planning?'Still to face':'Scout wave ' + b.wave,
+    `
+    <div class="choices">${laneNames.map((name, i) => btn('scout-' + i, name + ' ' + b.forecast[i].count, i === lane ? 'active' : '')).join('')}</div>
+    <div class="gate-rules">${
+      rows
+        .map(
+          ({ count, i }) => `
+      <div class="gate-rule"><b class="intel" data-type="${i}">${count}</b><div><h4>${enemyNames[i]}</h4><p>${counters[i]}</p></div></div>`,
+        )
+        .join('') || '<p>This lane is clear. A safe spot to grow berries!</p>'
+    }</div>
+    ${btn('close', 'Back to build', 'press lime')}`,
+    'scout',
+  )
+}
+export function gateGuide(b: Battle,interactive=false) {
+  return [0, 1, b.plan.gate]
+    .map((i) => {
+      const g = gates[i]
+      const info =
+        i === 0
+          ? 'One dot sends ' + b.burst + ' runners. Dots refill over time.'
+          : i === 1
+            ? 'Fill ' + b.harvestGoal + ' dots to grow '+(b.boosted===1?'two berries.':'one berry.')
+            : g.info
+      const details=i>=2&&b.boosted===i?boostNames[i]+'. '+['','','Blasts ignore shell armor.','Chill packs and soften shells.','Each can take three hits.'][i]:info
+      const card=`${icon(g.icon)}<div><h4>${g.name}${b.boosted===i?icon('star'):''}</h4><p>${details}</p></div>`
+      const cls='gate-rule'+(b.boosted===i?' favored':'')
+      return interactive?btn('favor-'+i,card,cls,false,'Boost '+g.name):`<div class="${cls}">${card}</div>`
+    })
+    .join('')
+}
+export function challengeLabel(b: Battle, earned: boolean) {
+  return (
+    icon('trophy') +
+    b.challenge.title +
+    ' · ' +
+    (earned || b.completed ? icon('tick') : '+' + coins(challengeReward)) +
+    icon('next')
+  )
+}
+export function challengeView(b: Battle, earned: boolean) {
+  return screen(
+    'Bonus goal',
+    `
+    <h3 class="balance">${icon('trophy')}${b.challenge.title}</h3>
+    <p>${b.challenge.tip}</p>
+    <h3>Progress · ${b.progress} / ${b.challenge.goal}</h3>
+    <p>${earned ? 'You already earned the coins for this goal.' : 'Complete this optional goal and win the level to earn ' + challengeReward + ' extra coins once.'}</p>
+    ${btn('close', 'Got it', 'press lime')}`,
+  )
+}
+export function fieldGuide(b: Battle, earned: boolean) {
+  return screen(
+    'Gate guide',
+    `<div class="gate-rules">${gateGuide(b)}</div>
+    <p>${b.challenge.title} · ${earned ? 'Completed' : b.progress + ' / ' + b.challenge.goal}<br>${b.challenge.tip}</p>
+    <p>Tap a gate or press 1, 2 or 3 to move the free star. It adds two runners per burst, doubles berries or adds a special runner.</p>${btn('guide', 'How to play', 'press blue')}`,
   )
 }
 export function hud(b: Battle) {
   return `<section class="hud">
     <div class="topbar"><div class="pill hearts">${icon('heart')}<span id="health"></span></div>
-      <div class="pill score">${icon('trophy')}<span id="score"></span></div>${circle('pause', 'pause', 'Pause')}</div>
-    <div class="wave-info"><h2>${b.stage + 1}. ${stages[b.stage]}</h2><div class="wave-bar"><i id="progress"></i><span id="wave"></span></div><div id="stamp" hidden></div></div>
-    <div class="mult"></div><div class="mult"></div>
+      <div class="pill score">${icon('trophy')}<span id="score"></span></div>${circle('field', 'help', 'Gate guide')}${circle('pause', 'pause', 'Pause')}</div>
+    <div class="wave-info"><h2>${b.stage + 1}. ${stages[b.stage]}</h2>
+    <div class="wave-bar"><i id="progress"></i><span id="wave"></span></div>
+    <div id="stamp" hidden></div></div>
+    ${btn('speed','1×','circle speed',false,'Change game speed')}
+    <div class="guard-label">${icon('bolt')}<span>${heroes[b.hero].name} · Auto</span><i id="charge"></i></div>
+    <div class="kit"><h3>Build</h3>${defenses.map((d, i) => btn('kit-' + i, `${icon(d.icon)}<span>${d.short}</span><small>${berries(d.cost)}</small>`, 'kit-card', false, 'Select ' + d.name)).join('')}</div>
+    <div class="field-notes"><h3 id="notes-heading">Gate guide</h3><div id="notes"></div></div>
+    ${lanes.map((_, i) => btn('scout-' + i, '', 'intel') + btn('boost-'+i,'','mult')).join('')}
     ${b.towers.map((_, i) => btn('tower-' + i, '', 'pad', false, 'Tower site ' + (i + 1))).join('')}
     <div class="pickup" hidden></div><div class="boss" hidden></div><div class="fx"></div>
     <div class="bottom"><div class="pill fruit">${icon('berry')}<span id="berries"></span></div>
-      ${btn('power', icon('bolt') + '<span id="power"></span>', 'press lime ability', false, heroes[b.hero].power)}</div>
-    <div class="callout" id="banner" hidden></div>
-    <div id="ready"><div class="start-title"><h1>Defend the nest!</h1><p>${heroes[b.hero].name} · ${heroes[b.hero].power}</p></div>
-      <div class="hint">${icon('next')}<span><span class="drag">Drag to start</span><small>Aim through the gates</small></span>${icon('next')}</div></div>
+      ${btn('rotate', icon('rotate') + 'Rotate', 'press blue flip', false, 'Rotate gates')}
+      ${btn('plan',icon('pause')+'Plan','press blue ability')}
+      ${btn('start', icon('play') + 'Start wave', 'press lime launch')}
+    </div>
+    <div id="ready"><div class="brief"><h3 id="pack"></h3><p id="advice"></p></div>
+      <div class="hint" id="hint"></div>${btn('challenge', '', 'hint challenge')}</div>
     <div class="tutorial" id="tip" hidden></div>
     </section>`
 }
@@ -165,31 +241,51 @@ export function pauseView(s: Save) {
   )
 }
 export function towerView(b: Battle, i: number) {
-  const tower = b.towers[i],
-    cost = towerCost[tower.rank]
-  const text = ['Berry popper', 'Ice bloom']
-  const cards = text
-    .map((n, k) =>
-      !tower.rank || k === tower.kind
-        ? btn(
-            'build-' + k,
-            `
-    <span class="tower-icon">${k ? '❄' : icon('berry')}</span>
-    <span>${n}<small>${k ? 'Slows groups for 2.4 seconds' : 'Fast, single-target hits'}</small></span>
-    <span>${cost ? berries(cost) : 'Max'}</span>`,
-            'tower-card',
-            b.berries < cost || !cost,
-          )
-        : '',
-    )
+  const t = b.towers[i]
+  const title = laneNames[t.lane] + ' · ' + ['Front', 'Middle', 'Back'][i % 3]
+  const cards = defenses
+    .map((d, k) => {
+      if (t.rank && k !== t.kind) return ''
+      const cost = price(k, t.rank)
+      return btn(
+        'build-' + k,
+        `<span class="tower-icon">${icon(d.icon)}</span>
+      <span>${d.name}<small>${k === 3 ? 'Grows 1 berry every ' + [4.5, 2.8, 1.94, 1.94][Math.max(t.rank, Number(t.gold))] + 's. Protect it in the back.' : d.info}</small></span>
+      <span>${cost ? berries(cost) : 'Max'}</span>`,
+        'tower-card',
+        b.berries < cost || !cost,
+      )
+    })
     .join('')
   return screen(
-    tower.rank ? 'Tower · Lv. ' + tower.rank : 'Build a tower',
+    title,
     `
-    <h3 class="balance">${berries(b.berries)}</h3><div class="tower-cards">${cards}</div>
-    <p>${!cost ? 'This tower is fully upgraded.' : cost > b.berries ? 'Knock out raiders to earn more berries.' : tower.rank ? 'Upgrade for faster, stronger hits and more range.' : 'Towers attack automatically for the rest of the level.'}</p>`,
+    <h3 class="balance">${berries(b.berries)}${t.rank ? ' · Lv. ' + t.rank + ' · ' + icon('heart') + Math.ceil(t.hp) + '/' + t.max : ''}</h3>
+    <div class="tower-cards">${cards}</div>
+    <p>${t.rank ? (t.rank === 3 ? 'Fully upgraded.' : 'Upgrade for more health and a stronger effect. Upgrading also repairs the tower.') : t.gold ? 'Star soil! Your new defense starts at level 2.' : 'Tap a defense to plant it here. Building pauses the wave.'}</p>
+    ${t.rank ? btn('sell', 'Sell for ' + berries(b.refund(t))) : ''}`,
     'towers',
     'resume',
+  )
+}
+export function perkView(b: Battle) {
+  return screen(
+    'Wave clear!',
+    `
+    <h3 class="balance">+3 ${icon('berry')} · Pick a bonus</h3>
+    <p>Next up · ${b.plan.name}</p>
+    <div class="tower-cards">${b.picks
+      .map((i) => {
+        const d = perks[i]
+        return btn(
+          'pick-' + i,
+          `<span class="tower-icon">${icon(d.icon)}</span><span>${d.name}<small>${d.info}</small></span>${icon('next')}`,
+          'tower-card perk',
+        )
+      })
+      .join('')}</div><p>Bonuses last until the end of this level.</p>`,
+    'prizes',
+    '',
   )
 }
 export function resultView(b: Battle, r: ReturnType<typeof reward>) {
@@ -201,9 +297,10 @@ export function resultView(b: Battle, r: ReturnType<typeof reward>) {
     <p>Level ${b.stage + 1} · ${stages[b.stage]}</p>
     ${won ? stars(r.stars) : '<h3>Wave ' + b.wave + ' / ' + b.waves + '</h3>'}
     <div class="rewards"><span>${icon('trophy')}${b.score.toLocaleString()}</span><span>${icon('coin')}+${r.coins}</span></div>
+    ${r.medal ? '<h3 class="balance">' + icon('tick') + ' Bonus goal · +' + coins(challengeReward) + '</h3>' : ''}
     ${r.record ? '<h3 class="record">New high score!</h3>' : ''}
     ${r.hero ? btn('unlock', icon('dinos') + r.hero.name + ' unlocked! ' + icon('next'), 'unlock') : ''}
-    ${!won ? '<p>Try a Berry popper near the nest, or choose Chill in Settings.</p>' : ''}
+    ${!won ? '<p>Try a Thorn log in front of a Popper, or choose Chill in Settings.</p>' : ''}
     <div class="stack">${won && !final ? btn('play', 'Next level ' + icon('next'), 'press lime') : btn('retry', 'Play again', 'press lime')}
     <div class="row">${btn('home', 'Main menu')}${btn('upgrades', 'Upgrades')}</div></div>`,
     'results',

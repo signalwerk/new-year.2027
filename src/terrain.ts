@@ -145,13 +145,18 @@ export function terrain(root: Parent, b: Battle, l: number) {
     beam(g, '#8f5a3a', [s * 4.78, 2, -9.732 * l], [s * 4.78, 3.87, -9.732 * l], 0.092, 0.068)
     box(g, '#ef4254', s * 4.247, 3.37, -9.73 * l, 1.08, 0.742, 0.1)
   }
+  // Three orchard paths with a planting strip off the run line.
+  for (const s of [-1, 1]) {
+    box(g, pal.edge, s * 1.7, 0.013, 0, 0.135, 0.02, 17.92 * l)
+    for (let j = 0; j < 31; j++) rock(g, pal.path, s * 1.7, 0.041, (j - 15) * 0.55 * l, 0.182, 0.072, 0.356)
+  }
   for (const pad of b.towers) {
     const z = pad.z * l,
       x = pad.x
-    tube(g, '#865040', x, 0.067, z, 1.001, 1.067, 0.19, 10)
-    tube(g, '#e39b54', x, 0.18, z, 0.982, 1.011, 0.111, 10)
-    tube(g, '#ffdd8b', x, 0.255, z, 0.794, 0.883, 0.111, 10)
-    shadow(root, x + 0.1, z, 2.92, 3.201, 0.038)
+    tube(g, '#865040', x, 0.063, z, 0.716, 0.791, 0.154, 9)
+    tube(g, '#e39b54', x, 0.18, z, 0.709, 0.73, 0.111, 10)
+    tube(g, '#ffdd8b', x, 0.255, z, 0.608, 0.66, 0.111, 10)
+    shadow(root, x + 0.1, z, 2.09, 2.23, 0.038)
   }
   bake(g)
   return g
@@ -159,6 +164,63 @@ export function terrain(root: Parent, b: Battle, l: number) {
 export function towerProp(root: Parent, kind: number, rank: number) {
   const g = group(root),
     c = kind ? '#27c0fa' : '#ee4d6a'
+  if (kind === 2) {
+    // Friendly, spiky barricade stretching across the lane.
+    for (let i = 0; i < 4; i++) {
+      const x = i * 0.596 - 0.195
+      const h = 0.84 + 0.131 * rank + Math.sin(i * 3.1) * 0.327
+      tube(g, i % 2 ? '#c97b37' : '#ad5c2a', x, h / 2, 0, 0.346, 0.361, h, 8)
+      tube(g, '#ffca77', x, h, 0, 0.31, 0.35, 0.114, 8)
+      tube(g, '#fff6ce', x, h + 0.22, 0, 0.017, 0.237, 0.426 + rank * 0.052, 6)
+      if (i === 1 || i === 2) rock(g, '#271f29', x, 0.645, 0.33, 0.19, 0.314, 0.149, 1)
+    }
+    box(g, '#e9a442', 0.688, 0.35, 0.29, 2.58, 0.19, 0.172)
+    bake(g)
+    return g
+  }
+  if (kind === 3) {
+    tube(g, '#aa5836', 0, 0.44, 0, 0.724, 0.535, 0.68)
+    tube(g, '#ffe27b', 0, 0.702, 0, 0.765, 0.756, 0.183)
+    for (let j = 0; j < 7; j++) {
+      const a = j * 2.393
+      rock(
+        g,
+        j % 2 ? '#4ac734' : '#8ae434',
+        0.47 * Math.cos(a),
+        1.07 + j * 0.054,
+        0.47 * Math.sin(a),
+        0.85,
+        1.014,
+        0.78,
+        1,
+      )
+    }
+    for (let j = 0; j < rank + 3; j++)
+      rock(
+        g,
+        '#ff3571',
+        0.447 * Math.cos(j * 2.37),
+        1.694 + j * 0.025,
+        0.447 * Math.sin(j * 2.37),
+        0.377,
+        0.455,
+        0.377,
+        1,
+      )
+    rock(g, '#ff6599', 0, 1.616, 0, 0.479, 0.645, 0.479, 1)
+    bake(g)
+    return g
+  }
+  if (kind === 4) {
+    tube(g, '#82422a', 0, 0.435, 0, 0.613, 0.725, 0.662)
+    tube(g, '#ffb71a', 0, 0.785, 0, 0.808, 0.764, 0.198)
+    for (const s of [-1, 1]) beam(g, '#ba6331', [s * 0.37, 0.27, 0], [s * 0.786, 1.905, -0.185], 0.144, 0.19)
+    puff(g, '#8d4330', 0, 1.677, 0.019, 1.266, 1.065, 1.215, 0.9)
+    for (const s of [-1, 1]) rock(g, '#482231', s * 0.279, 1.88, 0.492, 0.187, 0.211, 0.202, 1)
+    for (let j = 0; j < rank; j++) rock(g, '#ffdc39', (j - (rank - 1) * 0.5) * 0.271, 1.233, 0.527, 0.211)
+    bake(g)
+    return g
+  }
   tube(g, '#965337', 0, 0.58, 0, 0.449, 0.6, 0.98, 8)
   for (let j = 0; j < rank; j++) tube(g, '#ffe16b', 0, 0.498 + j * 0.234, 0, 0.567, 0.597, 0.122, 8)
   tube(g, '#a34d30', 0, 1.1, 0, 0.749, 0.628, 0.322)

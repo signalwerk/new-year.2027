@@ -4,6 +4,7 @@ import { makeDino, hatchling, type Dino } from './dino'
 import { group, mesh, shadow, tube, rock, bake, clearGroup } from './shapes'
 import { light } from './island'
 import { icon } from './icons'
+import { lanes, laneOf, gates, laneNames, threats, boostNames } from './tactics'
 import { terrain, towerProp } from './terrain'
 import type { Save } from './progress'
 
@@ -30,6 +31,8 @@ export class Arena {
   ball: Batch
   gateEls: HTMLElement[] = []
   towerEls: HTMLElement[] = []
+  signs: HTMLButtonElement[] = []
+  revision = -1
   pickupEl: HTMLElement
   bossEl: HTMLElement
   fxEl: HTMLElement
@@ -38,10 +41,12 @@ export class Arena {
   height = 0
   px = 0
   shake = 0
+  animationTime = 0
   constructor(b: Battle, save: Save, root: HTMLElement, renderer: T.WebGLRenderer) {
     this.b = b
     this.gateEls = Array.from(root.querySelectorAll('.mult'))
     this.towerEls = Array.from(root.querySelectorAll('.pad'))
+    this.signs = Array.from(root.querySelectorAll('.intel'))
     this.bossEl = root.querySelector('.boss')!
     this.pickupEl = root.querySelector('.pickup')!
     this.fxEl = root.querySelector('.fx')!
@@ -60,7 +65,7 @@ export class Arena {
       return m
     }
     this.units.push(batch(hatchling(b.hero, save.skins[b.hero], save.hats[b.hero]), paint, 148))
-    for (let i = 0; i < 3; i++) this.units.push(batch(hatchling(i, 0, 0, true), paint, 144))
+    for (let i = 0; i < 5; i++) this.units.push(batch(hatchling(i, 0, 0, true), paint, 144))
     this.units.push(batch(hatchling(2, 0, 2, true), paint, 8))
     const disc = shadow(this.scene, 0, 0, 1, 1)
     this.feet = batch(disc.geometry, disc.material, 352)
@@ -73,7 +78,7 @@ export class Arena {
       depthWrite: false,
       side: T.DoubleSide,
     })
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < 3; i++) {
       const gate = group(this.scene)
       const posts = group(gate)
       for (const s of [-1, 1]) {
@@ -114,25 +119,31 @@ export class Arena {
     this.rebuild()
   }
   rebuild() {
+    this.revision = this.b.revision
     clearGroup(this.props)
     this.towers = this.b.towers.map((p, i) => {
       const pad = this.towerEls[i]
-      this.locate(pad, p.x, p.z, 0.26)
+      this.locate(pad, p.x, p.z, p.rank ? 0.92 : 0.26)
       const tower = p.rank ? towerProp(this.props, p.kind, p.rank) : group(this.props)
       tower.position.set(p.x, 0.27, p.z * this.l)
+      tower.scale.setScalar(p.kind === 2 ? 0.91 : 0.79)
       return tower
     })
-  }
-  toLane(x: number) {
-    return (x - this.width * 0.5) / this.px
   }
   locate(el: HTMLElement, x: number, z: number, y = 0) {
     el.style.left = this.width * 0.5 + x * this.px + 'px'
     el.style.top = this.height * 0.5 + (z * this.l * sin - y * cos) * this.px + 'px'
   }
   event(e: Effect) {
+    if (e.type === 'bite') {
+      const site = this.b.towers.findIndex((t) => t.x === e.x && t.z === e.z)
+      this.towerEls[site]?.animate(
+        [{ transform: 'rotate(-7deg) scale(1.13)' }, { transform: 'rotate(0deg)' }],
+        { duration: 190 },
+      )
+    }
     if (e.type === 'gate') {
-      const el = this.gateEls[e.x < 0 ? 0 : 1]
+      const el = this.gateEls[laneOf(e.x)]
       el.getAnimations().forEach((a) => a.cancel())
       el.animate(
         [
@@ -143,9 +154,21 @@ export class Arena {
       )
       return
     }
-    if (e.type === 'spawn') return
+    if (e.type === 'rotate') {
+      this.gateEls.forEach((el, i) =>
+        el.animate(
+          [
+            { transform: 'translateX(' + (i ? '-90%' : '185%') + ') scale(.74)' },
+            { transform: 'translateX(0)' },
+          ],
+          { duration: 230, easing: 'ease-out' },
+        ),
+      )
+      return
+    }
+    if (e.type === 'spawn' || (e.type === 'build' && !this.b.waveTime)) return
     if (e.type === 'power' || e.type === 'stampede') {
-      this.hero.cheer(this.b.time)
+      this.hero.cheer(this.animationTime)
       this.shake = 0.19
     }
     if (e.type === 'heart') this.shake = 0.24
@@ -188,7 +211,24 @@ export class Arena {
     const t = this.b.time
     const slow = u.slow > 0 || (u.enemy && this.b.slowTime)
     const pace = Math.sin((slow ? t * 4 : t * 14) + u.id * 27)
-    const y = 0.067 * Math.abs(pace) + u.hit * 1.131 + 0.022
+    const y =
+      0.067 * Math.abs(pace) +
+      u.hit * 1.131 +
+      0.022 +
+      (u.leap > 0 ? Math.sin((u.leap / 0.6) * Math.PI) * 1.72 : 0)
+    if (u.gift >= 2) {
+      this.add(
+        this.ball,
+        u.x,
+        0.47,
+        u.z * this.l + 0.375,
+        0.145,
+        0,
+        0,
+        0,
+        ['', '', '#ff8027', '#43ecff', '#ffd333'][u.gift],
+      )
+    }
     if (slow) {
       for (let j = 0; j < 3; j++) {
         const a = j * 2.094 + t
@@ -208,7 +248,7 @@ export class Arena {
     const c = slow ? '#dacbff' : u.hit > 0 ? '#ffaf92' : 'white'
     this.add(this.feet, u.x, 0.043, u.z * this.l, 2 * u.size, 0, 0, -Math.PI / 2, 'white')
     this.add(
-      this.units[u.size > 1.5 ? 4 : u.enemy ? u.kind + 1 : 0],
+      this.units[u.size > 1.5 ? 6 : u.enemy ? u.kind + 1 : 0],
       u.x,
       y,
       u.z * this.l,
@@ -226,21 +266,68 @@ export class Arena {
   }
   render(dt: number, t: number) {
     const b = this.b
+    if (this.revision !== b.revision) this.rebuild()
     this.shake = Math.max(0, this.shake - dt)
     this.camera.position.x = this.shake * Math.sin(t * 90) * 0.539
-    this.hero.root.position.set(b.player, 0.012, 8.18 * this.l)
-    this.hero.animate(b.time, 0.68)
+    this.hero.root.position.set(b.player + 0.31, 0.012, 8.02 * this.l)
+    this.animationTime += dt
+    this.hero.animate(this.animationTime, b.waveTime && !b.planning && b.goal!==b.player ? 1 : 0.12)
     this.hero.root.rotation.y = Math.PI + (b.goal - b.player) * 0.08
     const batches = [...this.units, this.ball, this.feet]
     for (const batch of batches) batch.count = 0
-    for (const [i, g] of b.gates.entries()) {
-      this.gates[i].position.set(g.x, 0, gateZ * this.l)
+    const next = b.plan.groups[b.groups]
+    for (const [i, kind] of b.gates.entries()) {
+      const x = lanes[i]
+      this.gates[i].position.set(x, 0, gateZ * this.l)
       const el = this.gateEls[i]
-      this.locate(el, g.x, gateZ, 1.21)
-      if (el.dataset.n !== String(g.mult)) {
-        el.textContent = '×' + g.mult
-        el.dataset.n = String(g.mult)
+      this.locate(el, x, gateZ, 1.17)
+      const dots = kind === 1 ? b.harvestGoal : 3
+      const filled = kind === 1 ? b.harvest : Math.floor(b.charge)
+      const value = kind === 0 ? '×' + (filled ? b.burst : 1) : gates[kind].name
+      const boosted = b.boosted===kind
+      const key = kind + '-' + boosted + '-' + value + '-' + (kind < 2 ? filled + '-' + dots : '')
+      if (el.dataset.key !== key) {
+        el.dataset.key = key
+        el.dataset.kind = String(kind)
+        el.classList.toggle('empty-gate', kind === 0 && !filled)
+        el.setAttribute('aria-pressed',String(boosted))
+        el.setAttribute('aria-label',laneNames[i]+' lane, boost '+gates[kind].name+' · '+boostNames[kind])
+        el.innerHTML =
+          (boosted?icon('star'):'') + '<span>' +
+          icon(gates[kind].icon) +
+          value +
+          '</span>' +
+          (kind < 2
+            ? '<i>' +
+              Array.from({ length: dots }, (_, k) => (k < filled ? '<b class="lit"></b>' : '<b></b>')).join(
+                '',
+              ) +
+              '</i>'
+            : '')
       }
+      if (kind === 0) el.style.setProperty('--recharge', (b.charge % 1) * 100 + '%')
+      el.classList.toggle('aimed', b.waveTime>0 && laneOf(b.goal) === i)
+      const sign = this.signs[i]
+      const waiting = b.waveTime === 0 || b.planning
+      const incoming = next?.units.filter((u) => u.lane === i) ?? []
+      const total = waiting ? b.forecast[i].count : incoming.length
+      const threat = waiting ? b.forecast[i].kind : Math.max(0, ...incoming.map((u) => u.kind))
+      const id = [waiting, total, threat].join('-')
+      if (sign.dataset.key !== id) {
+        sign.dataset.key = id
+        sign.classList.toggle('incoming', !waiting)
+        sign.dataset.type = String(threat)
+        sign.disabled = !waiting
+        sign.setAttribute(
+          'aria-label',
+          laneNames[i] + ' lane, ' + total + (waiting ? ' enemies. Show wave details' : ' incoming'),
+        )
+        sign.innerHTML = waiting
+          ? (total ? '<b>' + total + '</b> · ' + threats[threat] : 'Clear') + icon('next')
+          : '▼ ' + total
+      }
+      sign.hidden = !waiting && (!total || b.spawnTimer > 1.02)
+      this.locate(sign, x, waiting ? -6.02 : -7.39)
     }
     this.pickupEl.hidden = !b.pickup
     if (b.pickup) {
@@ -255,7 +342,15 @@ export class Arena {
     this.bossEl.hidden = true
     b.foes.forEach((u) => this.drawUnit(u))
     b.friends.forEach((u) => this.drawUnit(u))
-    this.towers.forEach((tower, i) => (tower.rotation.y = b.towers[i].angle))
+    this.towers.forEach((tower, i) => {
+      const slot = b.towers[i]
+      if (!slot.rank) return
+      tower.rotation.y = slot.kind === 2 || slot.kind === 3 ? 0 : slot.angle
+      tower.position.y = 0.267 + 0.046 * Math.sin(b.time * 3.15 + i)
+      const pad = this.towerEls[i]
+      pad.style.setProperty('--life', (100 * slot.hp) / slot.max + '%')
+      pad.classList.toggle('danger', slot.hp < slot.max * 0.4)
+    })
     for (const shot of b.shots) {
       const f = shot.t
       this.add(
@@ -263,18 +358,18 @@ export class Arena {
         shot.x * (1 - f) + shot.tx * f,
         1.78 + Math.sin(f * Math.PI) * 1.528 - f,
         (shot.z * (1 - f) + shot.tz * f) * this.l,
-        0.226,
+        shot.kind === 4 ? 0.36 : 0.226,
         0,
         0,
         0,
-        shot.kind ? '#94f5ff' : '#ff275a',
+        shot.kind === 4 ? '#884237' : shot.kind ? '#94f5ff' : '#ff275a',
       )
     }
     // Dotted trajectory shows precisely which gate the next egg will pass through.
     for (let i = 0; i < 6; i++)
       this.add(
         this.ball,
-        b.player,
+        b.player + 0.43,
         0.156,
         (7.2 - i * 0.529 - ((t * 1.82) % 0.529)) * this.l,
         0.073,
@@ -294,7 +389,7 @@ export class Arena {
         if (e.unit) {
           const dir = e.unit.id % 2 ? 1 : -1
           this.add(
-            this.units[e.unit.size > 1.5 ? 4 : e.unit.kind + 1],
+            this.units[e.unit.size > 1.5 ? 6 : e.unit.kind + 1],
             e.x + k * dir * 1.97,
             k * 4.64 - k * k * 3.21,
             e.z * this.l - k * 1.526,
@@ -305,7 +400,7 @@ export class Arena {
             'white',
           )
         }
-        const count = e.type === 'power' ? 44 : e.unit ? 9 : 4
+        const count = e.type === 'power' ? 44 : e.unit || e.type === 'smash' ? 9 : 4
         for (let i = 0; i < count; i++) {
           const r = i * 2.3999
           const radius = e.type === 'power' ? k * 12 : k * 1.169
