@@ -7,14 +7,17 @@ A one-button physics game about keeping a procession of little marching creature
     npm run build      # static files in dist/, runs from any folder or host
 
 **Tap** (or space) and the leader hops, leaving three little strokes on the ground. Everyone
-behind hops when they reach them. **Hold** to leap further; the followers copy that too.
+behind hops when they reach them. There is one hop, always the same height: timing is everything.
 
 - Outlined things are toys: push, ride or topple them. Solid black kills.
 - When the road divides, half the crowd goes each way and one tap makes both front-runners hop.
   Mind both roads. High platforms are a choice: more friends up there, more trouble below.
+- Land in the spoon of a catapult and it throws you to a shelf full of friends. Marching across it does nothing.
+- A bell above one road opens the black gate on the other. Without it the first three break it with their heads.
+- In the mirror half the crowd falls up and marches along the ceiling, hopping on the same tap.
 - Black ones trade one for one. Land on them, or topple a toy onto them. The spiky ones can't be
   landed on. Birds fly at hopping height.
-- Ten dots make a new walker. Strays and oncoming processions join when touched.
+- Ten dots make a new walker. Strays, friends in bubbles and oncoming processions join when touched.
 - Hop through a hoop and you split in two. Knock a cage three times to free who is inside.
 - Bombs light on the first touch and take the road with them. Saws show their reach. When the giant comes, don't dawdle.
 - Every walker's steps count, so a big crowd scores faster.

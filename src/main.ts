@@ -35,7 +35,6 @@ let newBest = false
 let paused = false
 let slowFor = 0
 let hops = 0
-let leaps = 0
 let sim = new Sim('title', view.viewW, onEvent)
 
 function onEvent(e: SimEvent) {
@@ -55,8 +54,6 @@ function onEvent(e: SimEvent) {
 
 // ---- one button ------------------------------------------------------------
 
-let pressedAt = 0
-
 function press() {
   band.unlock()
   if (paused) {
@@ -69,15 +66,8 @@ function press() {
     news.textContent = ''
     return
   }
-  pressedAt = performance.now()
   hops++
   sim.press()
-}
-
-function release() {
-  if (pressedAt && performance.now() - pressedAt > 170) leaps++
-  pressedAt = 0
-  sim.release()
 }
 
 canvas.addEventListener('pointerdown', (e) => {
@@ -85,8 +75,6 @@ canvas.addEventListener('pointerdown', (e) => {
   e.preventDefault()
   press()
 })
-window.addEventListener('pointerup', release)
-window.addEventListener('pointercancel', release)
 canvas.addEventListener('contextmenu', (e) => e.preventDefault())
 // Stops iOS from zooming on double tap and from showing the magnifier.
 canvas.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false })
@@ -100,13 +88,9 @@ window.addEventListener('keydown', (e) => {
   e.preventDefault()
   if (!e.repeat) press()
 })
-window.addEventListener('keyup', (e) => {
-  if (KEYS.has(e.code)) release()
-})
 
 function pause(on: boolean) {
   paused = on && sim.phase === 'play'
-  if (paused) release()
 }
 window.addEventListener('blur', () => pause(true))
 document.addEventListener('visibilitychange', () => {
@@ -155,7 +139,7 @@ function frame(now: number) {
   band.march(sim.phase === 'play' && !paused, sim.walkers.length, sim.pace)
 
   // Teach by nudging: only until the player has done it once or twice.
-  const hint = sim.phase !== 'play' || sim.distance > 90 ? 0 : hops < 3 ? 1 : leaps < 1 ? 2 : 0
+  const hint = sim.phase === 'play' && sim.distance < 90 && hops < 3
   view.draw(sim, debt / DT, { score: Math.floor(sim.steps), best, newBest, hint, paused, calm: calm.matches, time: now / 1000 })
   requestAnimationFrame(frame)
 }

@@ -39,12 +39,11 @@ function play(run: number, out: Result) {
     const w = sim.fallen[sim.fallen.length - 1]
     const p = w.body.getPosition()
     const name = sim.level.log.filter((s) => s.x <= p.x + 1).pop()?.name ?? 'start'
-    count(p.x < sim.camX ? out.left : p.y > sim.floor(w) + 1 ? out.fell : out.hit, name)
+    count(p.x < sim.camX ? out.left : (p.y - sim.floor(w)) * w.dir > 1 ? out.fell : out.hit, name)
   }, seeded(run + 1))
 
   let cue = 0
   let tapped = 0
-  let releaseAt = -1
   let offset = 0
   while (sim.phase === 'play' && sim.time < LIMIT) {
     const lead = sim.leader
@@ -56,7 +55,6 @@ function play(run: number, out: Result) {
       tapped = sim.time
       fallen = 0
       panicAt = Infinity
-      releaseAt = sim.time + next.hold + (err() - 0.5) * sloppy
       cue++
       offset = (err() + err() - 1) * sloppy * 2 * sim.pace
     }
@@ -66,12 +64,7 @@ function play(run: number, out: Result) {
       if (sim.time - tapped > 0.4) {
         sim.press()
         tapped = sim.time
-        releaseAt = sim.time + 0.1
       }
-    }
-    if (releaseAt >= 0 && sim.time >= releaseAt) {
-      sim.release()
-      releaseAt = -1
     }
     sim.step()
   }

@@ -1,5 +1,5 @@
 import { layout } from './glyphs.ts'
-import type { Hoop, Mark, Prop, Sim, Split, Walker, Zone } from './sim.ts'
+import type { Hoop, Mark, Prop, Sim, Split, Stray, Walker, Zone } from './sim.ts'
 import { DOTS_PER_WALKER, RADIUS } from './tuning.ts'
 
 const INK = '#1c1b19'
@@ -25,7 +25,7 @@ const PRINT = 2
 type Pass = 0 | 1 | 2
 const PASSES: Pass[] = [EDGE, STICKER, PRINT]
 
-export type Ui = { score: number; best: number; newBest: boolean; hint: number; paused: boolean; calm: boolean; time: number }
+export type Ui = { score: number; best: number; newBest: boolean; hint: boolean; paused: boolean; calm: boolean; time: number }
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
 const hash = (n: number) => {
@@ -45,6 +45,9 @@ export class Renderer {
   private dpr = 1
   private scale = 40
   private horizon = 8
+  /** What fits on the screen right now, with the camera's distance taken into account. */
+  private seen = 20
+  private above = 8
   private safeTop = 0
   private count = 0
   /** Where the divider's arrow points right now, -1 up to 1 down. */
@@ -77,9 +80,11 @@ export class Renderer {
     this.wall(camX, camY)
 
     const jolt = ui.calm ? 0 : sim.shake * sim.shake * 0.35
+    this.seen = this.viewW / sim.zoom
+    this.above = this.horizon / sim.zoom
     const ox = -camX + (Math.random() - 0.5) * jolt
-    const oy = this.horizon - camY + (Math.random() - 0.5) * jolt
-    const s = this.scale * this.dpr
+    const oy = this.above - camY + (Math.random() - 0.5) * jolt
+    const s = this.scale * this.dpr * sim.zoom
 
     for (const pass of PASSES) {
       const cut = pass === EDGE ? 0.07 : 0
@@ -161,7 +166,7 @@ export class Renderer {
   private scene(sim: Sim, alpha: number, pass: Pass, camX: number, camY: number) {
     const c = this.ctx
     const x0 = camX - 2
-    const x1 = camX + this.viewW + 2
+    const x1 = camX + this.seen + 2
 
     if (pass !== PRINT) {
       c.strokeStyle = pass === EDGE ? WALL_DARK : PAPER
@@ -173,7 +178,7 @@ export class Renderer {
         g.pts.forEach((p, i) => {
           // Pull the round ends in, so the tape stops where the footing stops.
           const inset = i === 0 && g.capStart ? 0.36 : i === n && g.capEnd ? -0.36 : 0
-          c.lineTo(p.x + inset, p.y + 0.3)
+          c.lineTo(p.x + inset, p.y + (g.flip ? -0.3 : 0.3))
         })
         c.stroke()
       }
@@ -195,6 +200,10 @@ export class Renderer {
 
     for (const s of sim.strays) {
       if (s.x > x1) continue
+      if (s.bubble) {
+        this.bubble(s, pass, sim.time)
+        continue
+      }
       const hop = s.vx ? 0 : Math.max(0, Math.sin(sim.time * 7 + s.x))
       c.save()
       c.translate(s.x, s.y - RADIUS - hop * 0.45)
@@ -220,6 +229,22 @@ export class Renderer {
       }
       this.pen(pass, PEN * (1.1 - k), undefined, HALO * (1 - k))
     }
+  }
+
+  private bubble(s: Stray, pass: Pass, time: number) {
+    const c = this.ctx
+    const wobble = Math.sin(time * 3 + s.x) * 0.04
+    c.save()
+    c.translate(s.x, s.y - RADIUS + Math.sin(time * 2 + s.x) * 0.1)
+    c.beginPath()
+    c.ellipse(0, 0, 0.88 + wobble, 0.88 - wobble, 0, 0, 7)
+    this.pen(pass, 0.12, 'paper')
+    c.beginPath()
+    c.arc(0, 0, 0.66, -2.7, -2)
+    this.pen(pass, 0.1, undefined, 0.02)
+    c.scale(-0.82, 0.82)
+    this.walker(pass, { phase: 1.57, air: true, mouth: 0.4 + 0.2 * Math.sin(time * 5 + s.x), squash: 0, halo: 0.05 })
+    c.restore()
   }
 
   /** Half a hoop at a time, so the crowd passes through the middle of it. */
@@ -256,7 +281,7 @@ export class Renderer {
       this.arrows.set(s, a)
     }
     c.save()
-    c.translate(s.from + 3.7, s.y - 0.1)
+    c.translate(s.from + (s.flip ? 1 : 3.7), s.y - (s.flip ? s.up / 2 : 0.1))
     c.beginPath()
     c.arc(0, 0, 0.42, 0, 7)
     this.pen(pass, 0.12, 'paper')
@@ -320,9 +345,9 @@ export class Renderer {
       c.beginPath()
       for (const tx of [x + 0.7, x + p.w - 0.7]) {
         c.moveTo(tx, y - p.h)
-        c.lineTo(tx, p.lane === 0 ? y - p.h - 0.9 : camY - this.horizon - 2)
+        c.lineTo(tx, p.lane === 0 ? y - p.h - 0.9 : camY - this.above - 2)
       }
-      this.pen(pass, 0.09, undefined, 0.12)
+      if (!p.rooted) this.pen(pass, 0.09, undefined, 0.12)
       c.beginPath()
       c.moveTo(x + 0.08, y - p.h)
       for (let i = 0; i < n; i++) {
@@ -392,6 +417,24 @@ export class Renderer {
       return
     }
 
+    if (p.kind === 'catapult') return this.catapult(p, x, y, pass)
+    if (p.kind === 'bell') return this.bell(p, x, y, pass, time)
+    if (p.kind === 'gate') {
+      // Portcullis: black bars with points, bending a little for everyone who ran into it.
+      const lean = (p.hits ?? 0) * 0.09
+      c.beginPath()
+      for (const dx of [-0.32, 0.32]) {
+        c.moveTo(x + dx, y - 1.75)
+        c.quadraticCurveTo(x + dx + lean * 2, y, x + dx, y + 1.85)
+      }
+      for (const dy of [-1.2, -0.2, 0.8]) {
+        c.moveTo(x - 0.55 + lean, y + dy)
+        c.lineTo(x + 0.55 + lean, y + dy)
+      }
+      this.pen(pass, 0.27)
+      return
+    }
+
     if (p.kind === 'wrecker' && p.pivot) {
       c.beginPath()
       c.moveTo(p.pivot.x, p.pivot.y)
@@ -405,7 +448,7 @@ export class Renderer {
     if ((p.kind === 'ball' || p.kind === 'bomb') && p.wakeAt !== undefined && y < camY - 7) {
       c.beginPath()
       c.moveTo(x, y)
-      c.lineTo(x, camY - this.horizon - 2)
+      c.lineTo(x, camY - this.above - 2)
       this.pen(pass, 0.09, undefined, 0.12)
     }
     if (p.kind === 'plank' && p.pivot) {
@@ -566,12 +609,70 @@ export class Renderer {
     c.restore()
   }
 
+  /** The spoon lies across the road, the arm swings up and over whenever it throws somebody. */
+  private catapult(p: Prop, x: number, y: number, pass: Pass) {
+    const c = this.ctx
+    const half = p.w / 2
+    const axle = half + 0.75
+    c.save()
+    c.translate(x + axle, y - 0.3)
+    c.beginPath()
+    c.moveTo(-0.5, 0.25)
+    c.lineTo(0, -0.35)
+    c.lineTo(0.5, 0.25)
+    c.closePath()
+    this.pen(pass, PEN, 'paper')
+    c.rotate((p.snap ?? 0) * 1.15)
+    c.beginPath()
+    c.moveTo(0.35, -0.42)
+    c.lineTo(-axle + half, 0.02)
+    // The spoon.
+    c.moveTo(-axle - half, -0.35)
+    c.quadraticCurveTo(-axle - half + 0.15, 0.16, -axle, 0.16)
+    c.quadraticCurveTo(-axle + half - 0.15, 0.16, -axle + half, -0.3)
+    this.pen(pass, 0.2)
+    c.beginPath()
+    c.arc(0, -0.35, 0.16, 0, 7)
+    this.pen(pass, 0.1, 'ink', 0.1)
+    c.restore()
+  }
+
+  /** A thread runs from the bell to the gate it opens. */
+  private bell(p: Prop, x: number, y: number, pass: Pass, time: number) {
+    const c = this.ctx
+    const swing = (p.snap ?? 0) * Math.sin(time * 26) * 0.7 + Math.sin(time * 2.5 + x) * 0.07
+    if (p.gate && !p.gate.spent) {
+      const g = p.gate.body.getPosition()
+      const down = g.y > y
+      c.beginPath()
+      c.moveTo(x, y - 0.55)
+      c.quadraticCurveTo((x + g.x) / 2, down ? y - 0.75 : y - 1.1, g.x, down ? g.y - 1.9 : g.y + 1.9)
+      this.pen(pass, 0.08, undefined, 0.11)
+    }
+    c.save()
+    c.translate(x, y - 0.55)
+    c.rotate(swing)
+    c.beginPath()
+    c.arc(0, 1.02, 0.14, 0, 7)
+    this.pen(pass, 0.1, 'ink')
+    c.beginPath()
+    c.moveTo(-0.58, 0.92)
+    c.quadraticCurveTo(-0.36, 0.72, -0.35, 0.4)
+    c.quadraticCurveTo(-0.33, 0.02, 0, 0)
+    c.quadraticCurveTo(0.33, 0.02, 0.35, 0.4)
+    c.quadraticCurveTo(0.36, 0.72, 0.58, 0.92)
+    c.closePath()
+    this.pen(pass, PEN, 'paper')
+    c.restore()
+  }
+
   /** Left, middle and right stroke, traced from the sticker. */
   private mark(m: Mark, pass: Pass) {
     const c = this.ctx
     const size = m.pad ? 1.55 : 0.9
     c.save()
     c.translate(m.x + 0.1, m.y - 0.02)
+    if (m.flip) c.scale(1, -1)
     c.scale(size * (1 + m.pulse * 0.12), size * (1 - m.pulse * 0.35))
     c.beginPath()
     c.moveTo(-0.42, -0.5)
@@ -592,7 +693,8 @@ export class Renderer {
     const v = w.body.getLinearVelocity()
     c.save()
     c.translate(mix(w.px, q.x, alpha), mix(w.py, q.y, alpha))
-    c.rotate(w.alive ? (w.grounded ? 0 : Math.max(-0.3, Math.min(0.35, v.y * 0.018))) : mix(w.pa, w.body.getAngle(), alpha))
+    c.rotate(w.alive ? (w.grounded ? 0 : Math.max(-0.3, Math.min(0.35, v.y * 0.018 * w.dir)) * w.dir) : mix(w.pa, w.body.getAngle(), alpha))
+    if (w.turn < 0.99) c.scale(1, Math.abs(w.turn) < 0.12 ? 0.12 : w.turn)
     const chewing = 0.3 + 0.13 * Math.sin(w.phase * 2)
     const mouth = w.alive ? (w.chomp > 0 ? 0.05 + 0.6 * Math.abs(Math.cos(w.chomp * 6)) : w.grounded ? chewing : 0.5) : 0.75
     this.walker(pass, { phase: w.alive ? w.phase : w.deadFor * 34, air: !w.grounded && w.alive, mouth, squash: w.squash, flail: !w.alive })
@@ -707,10 +809,9 @@ export class Renderer {
       const small = this.fit('TAP TO HOP', unit * 0.045, 0.8)
       if (tall) {
         this.text(pass, 'TAP TO HOP', mid, y + size * 3.6, small)
-        this.text(pass, 'HOLD TO LEAP', mid, y + size * 3.6 + small * 2.1, small)
       } else {
         // Wide screens: keep clear of the hoppers, write below the tape.
-        this.text(pass, 'TAP TO HOP   HOLD TO LEAP', mid, (this.horizon + 1.35) * this.scale, small)
+        this.text(pass, 'TAP TO HOP', mid, (this.horizon + 1.35) * this.scale, small)
       }
       return
     }
@@ -758,9 +859,8 @@ export class Renderer {
       const big = this.fit('PAUSED', this.h * 0.12)
       this.text(pass, 'PAUSED', mid, this.h * 0.28, big)
       this.text(pass, 'TAP', mid, this.h * 0.28 + big * 1.6, big * 0.4)
-    } else if (ui.hint > 0) {
-      const line = ui.hint === 1 ? 'TAP TO HOP' : 'HOLD TO LEAP'
-      this.text(pass, line, mid, this.h * 0.25, this.fit(line, unit * 0.055, 0.8))
+    } else if (ui.hint) {
+      this.text(pass, 'TAP TO HOP', mid, this.h * 0.25, this.fit('TAP TO HOP', unit * 0.055, 0.8))
     }
   }
 }

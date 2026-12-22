@@ -187,6 +187,16 @@ export class Band {
       case 'flip':
         this.tone('triangle', e.up ? 990 : 660, e.up ? 990 : 660, t, 0.03, 0.12)
         break
+      case 'fling':
+        this.tone('triangle', 180, 1300, t, 0.3, 0.3)
+        this.hiss(900, t, 0.08, 0.35)
+        break
+      case 'ding':
+        for (const [f, v] of [[1319, 0.3], [1976, 0.16], [3520, 0.07]]) this.tone('sine', f, f, t, 0.9, v)
+        break
+      case 'pop':
+        this.tone('sine', 500, 1500, t, 0.05, 0.3)
+        break
       case 'over':
         ;[67, 64, 60, 55].forEach((n, i) => this.tone('triangle', hz(n), hz(n) * 0.97, t + 0.15 + i * 0.17, 0.26, 0.35))
         break

@@ -14,12 +14,14 @@ export type Pt = { x: number; y: number }
 type Tracked = { body: Body; px: number; py: number; pa: number }
 
 /** The three little strokes. Everyone who reaches one hops. */
-export type Mark = { id: number; x: number; y: number; hold: number; pulse: number; pad: boolean; lane: Lane }
+export type Mark = { id: number; x: number; y: number; pulse: number; pad: boolean; lane: Lane; /** On a ceiling. */ flip: boolean }
 
 /** 1 = on the high road (or on a platform), 0 = everywhere else. Each road has its own front-runner. */
 export type Lane = 0 | 1
 /** A divider: every other walker is sent up, the rest down, until the roads meet again. */
-export type Split = { from: number; to: number; y: number; rise: number; ramp: number; next: Lane }
+export type Split = { from: number; to: number; y: number; up: number; down: number; ramp: number; next: Lane; /** The high road is a ceiling, walked upside down. */ flip: boolean }
+/** Stretch that needs a wider view. */
+export type Wide = { from: number; to: number; zoom: number }
 /** Stretch where everybody floats. */
 export type Zone = { from: number; to: number; y: number }
 /** Black creatures. They trade one for one; landing on top beats them, unless they wear spikes. */
@@ -32,11 +34,13 @@ export type Walker = Tracked & {
   air: number
   /** Seconds since take-off, or -1 when not jumping. */
   jumpT: number
-  mark: Mark | null
   /** Newest strokes already hopped from, per lane. */
   used: [number, number]
   lane: Lane
   split: Split | null
+  /** 1 on the ground, -1 on a ceiling. `turn` follows, for drawing. */
+  dir: 1 | -1
+  turn: number
   usedPad: Mark | null
   stuck: number
   phase: number
@@ -45,7 +49,7 @@ export type Walker = Tracked & {
   deadFor: number
 }
 
-export type PropKind = 'box' | 'ball' | 'wrecker' | 'spikes' | 'tile' | 'plank' | 'spinner' | 'platform' | 'cage' | 'bomb' | 'saw' | 'slab' | 'teeth' | 'grunt' | 'bird'
+export type PropKind = 'box' | 'ball' | 'wrecker' | 'spikes' | 'tile' | 'plank' | 'spinner' | 'platform' | 'cage' | 'bomb' | 'saw' | 'slab' | 'teeth' | 'grunt' | 'bird' | 'catapult' | 'bell' | 'gate'
 export type Prop = Tracked & {
   kind: PropKind
   w: number
@@ -77,6 +81,12 @@ export type Prop = Tracked & {
   /** Bridges: a missing plank, only the rope is left. */
   rope?: boolean
   bridge?: { b: Bridge; i: number }
+  /** Teeth that grow from a ceiling need no threads. */
+  rooted?: boolean
+  /** Catapults and bells: 1 right after they were used, fading. */
+  snap?: number
+  /** Bells: the gate they open. */
+  gate?: Prop
 }
 /** Hanging bridges sag and sway with whoever walks on them. */
 type Bridge = { x: number; y: number; n: number; load: number; now: number }
@@ -86,13 +96,16 @@ export type Hoop = { x: number; y: number; left: number; pulse: number }
 /** Stretch of road on which the giant runs behind the crowd. */
 export type Chase = { from: number; to: number }
 
-export type Ground = { pts: Pt[]; capStart: boolean; capEnd: boolean }
+export type Ground = { pts: Pt[]; capStart: boolean; capEnd: boolean; flip: boolean }
 export type Dot = { x: number; y: number; eaten: boolean }
-export type Stray = { x: number; y: number; joined: boolean; /** Marching towards the crowd. */ vx?: number }
+export type Stray = { x: number; y: number; joined: boolean; /** Marching towards the crowd. */ vx?: number; /** Floats at hopping height until somebody pops it. */ bubble?: boolean }
 export type Puff = { x: number; y: number; t: number; big: boolean; size?: number }
 
 export type SimEvent =
   | { type: 'jump'; leader: boolean; strength: number }
+  | { type: 'fling' }
+  | { type: 'ding' }
+  | { type: 'pop' }
   | { type: 'pad' }
   | { type: 'land' }
   | { type: 'dot'; bank: number }
@@ -139,6 +152,9 @@ export class Sim {
   chases: Chase[] = []
   splits: Split[] = []
   zones: Zone[] = []
+  wides: Wide[] = []
+  /** Below 1 the camera has stepped back. */
+  zoom = 1
   /** Snout of the giant, measured from the left edge of the screen. Far negative = not around. */
   giant = -5
   pgiant = -5
@@ -156,9 +172,6 @@ export class Sim {
 
   private groundBody: Body
   private buffer = 0
-  private held = false
-  /** Strokes whose length is still being decided by the button. */
-  private live: Mark[] = []
   /** Lanes that already hopped for the current tap. */
   private answered = new Set<Lane>()
   private clashes: { w: Walker; foe: Prop; vy: number }[] = []
@@ -203,7 +216,6 @@ export class Sim {
   // ---- input -------------------------------------------------------------
 
   press() {
-    this.held = true
     if (this.phase === 'title') {
       this.phase = 'play'
       this.startX = this.camX
@@ -214,14 +226,9 @@ export class Sim {
     this.answered.clear()
   }
 
-  release() {
-    this.held = false
-    this.live = []
-  }
-
   // ---- building blocks used by the level ----------------------------------
 
-  addGround(pts: Pt[], capStart: boolean, capEnd: boolean, lane?: Lane) {
+  addGround(pts: Pt[], capStart: boolean, capEnd: boolean, lane?: Lane, flip = false) {
     this.groundBody.createFixture({
       userData: lane,
       shape: new Chain(pts.map((p) => new Vec2(p.x, p.y)), false),
@@ -229,7 +236,7 @@ export class Sim {
       filterCategoryBits: GROUND,
       filterMaskBits: 0xffff,
     })
-    this.grounds.push({ pts, capStart, capEnd })
+    this.grounds.push({ pts, capStart, capEnd, flip })
   }
 
   addPlatform(x: number, y: number, w: number) {
@@ -352,6 +359,36 @@ export class Sim {
     return p
   }
 
+  /** Land in the spoon and off you go. Marching across does nothing. */
+  addCatapult(x: number, y: number, w: number, lane: Lane) {
+    const p = this.track('catapult', this.world.createBody({ position: new Vec2(x, y) }), w, 1)
+    p.right = x + w + 1
+    p.lane = lane
+    p.snap = 0
+    return p
+  }
+
+  /** Solid black and too tall to hop, until its bell rings or enough walkers have run into it. */
+  addGate(x: number, y: number, lane: Lane) {
+    const body = this.world.createBody({ position: new Vec2(x, y - 1.95) })
+    body.createFixture({ shape: new Box(0.3, 1.95), isSensor: true, filterCategoryBits: DEADLY, filterMaskBits: WALKER })
+    const p = this.track('gate', body, 0.9, 3.9)
+    p.lane = lane
+    p.hits = 0
+    return p
+  }
+
+  addBell(x: number, y: number, lane: Lane, gate: Prop) {
+    const body = this.world.createBody({ position: new Vec2(x, y) })
+    body.createFixture({ shape: new Circle(0.5), isSensor: true, filterCategoryBits: TOY, filterMaskBits: WALKER })
+    const p = this.track('bell', body, 1.1, 1.1)
+    p.lane = lane
+    p.gate = gate
+    p.right = gate.right
+    p.snap = 0
+    return p
+  }
+
   addSaw(x: number, y: number, amp: number, speed: number) {
     const body = this.world.createBody({ type: 'kinematic', position: new Vec2(x, y - 0.4) })
     body.createFixture({ shape: new Circle(0.62), isSensor: true, filterCategoryBits: DEADLY, filterMaskBits: WALKER })
@@ -418,7 +455,7 @@ export class Sim {
   }
 
   addPad(x: number, y: number) {
-    this.marks.push({ id: 0, x, y, hold: 0, pulse: 0, pad: true, lane: 0 })
+    this.marks.push({ id: 0, x, y, pulse: 0, pad: true, lane: 0, flip: false })
   }
 
   private track(kind: PropKind, body: Body, w: number, h: number): Prop {
@@ -447,13 +484,14 @@ export class Sim {
     })
     const w: Walker = {
       id: this.ids++, body, px: x, py: y, pa: 0,
-      alive: true, grounded: false, air: 0, jumpT: -1, mark: null, used: [0, 0], usedPad: null, lane: 0, split: null,
+      alive: true, grounded: false, air: 0, jumpT: -1, used: [0, 0], usedPad: null, lane: 0, split: null, dir: 1, turn: 1,
       stuck: 0, phase: this.rnd() * 6, chomp: 0, squash: 0, deadFor: 0,
     }
     const s = this.splits.find((q) => x >= q.from && x < q.to)
     if (s) {
       w.split = s
-      w.lane = y + T.RADIUS < s.y ? 1 : 0
+      w.lane = y + T.RADIUS < s.y + (s.down - s.up) / 2 ? 1 : 0
+      w.dir = w.turn = s.flip && w.lane ? -1 : 1
     }
     body.setUserData(w)
     this.walkers.push(w)
@@ -485,7 +523,11 @@ export class Sim {
       if (!prop || (prop.lane !== undefined && prop.lane !== hit.w.lane)) return
       if (hit.other.getFilterCategoryBits() === DEADLY) {
         if (prop.foe) this.clashes.push({ w: hit.w, foe: prop, vy: hit.w.body.getLinearVelocity().y })
-        else this.doomed.add(hit.w)
+        else if (prop.kind === 'gate') {
+          if (prop.spent || (prop.hits ?? 0) >= 3) return
+          prop.hits = (prop.hits ?? 0) + 1
+          this.doomed.add(hit.w)
+        } else this.doomed.add(hit.w)
         return
       }
       if (prop.kind === 'tile' && prop.touched === undefined) {
@@ -496,6 +538,12 @@ export class Sim {
           prop.fuse = 0.5
           this.emit({ type: 'fuse' })
         }
+      } else if (prop.kind === 'bell') {
+        if (!prop.gate) return
+        prop.gate.hits = 3
+        prop.gate = undefined
+        prop.snap = 1
+        this.emit({ type: 'ding' })
       } else if (prop.kind === 'cage') {
         prop.hits = (prop.hits ?? 0) + 1
         this.emit({ type: 'bonk', force: 0.8 })
@@ -541,7 +589,7 @@ export class Sim {
       const m = c.getWorldManifold(null)
       if (!m) continue
       const s = c.getFixtureA().getBody() === w.body ? 1 : -1
-      if (m.normal.y * s > 0.45) {
+      if (m.normal.y * s * w.dir > 0.45) {
         grounded = true
         const other = (s === 1 ? c.getFixtureB() : c.getFixtureA()).getBody().getUserData() as Prop | null
         if (other?.kind === 'platform') platform = true
@@ -577,13 +625,15 @@ export class Sim {
     return w.split ? Sim.roadY(w.split, w.lane, x) : this.level.baseline(x)
   }
   static roadY(s: Split, lane: Lane, x: number) {
-    return s.y + (lane ? -1 : 1) * s.rise * clamp(Math.min(x - s.from, s.to - x) / s.ramp, 0, 1)
+    if (s.flip && lane) return s.y - s.up
+    return s.y + (lane ? -s.up : s.down) * clamp(Math.min(x - s.from, s.to - x) / s.ramp, 0, 1)
   }
 
   private route(w: Walker, x: number, y: number, platform: boolean) {
     if (w.split && x >= w.split.to) {
       w.split = null
       w.lane = 0
+      w.dir = 1
     }
     if (!w.split) {
       const s = this.splits.find((q) => x >= q.from && x < q.to)
@@ -591,11 +641,15 @@ export class Sim {
         w.split = s
         w.lane = s.next
         s.next = s.next ? 0 : 1
+        if (s.flip && w.lane) {
+          w.dir = -1
+          w.grounded = false
+        }
         this.emit({ type: 'flip', up: w.lane === 1 })
       } else if (w.grounded) w.lane = platform ? 1 : 0
     }
     // Dropping through a hole in the high road lands you on the low one.
-    if (w.split && w.lane === 1 && y > this.floor(w) + 1.2) w.lane = 0
+    if (w.split && !w.split.flip && w.lane === 1 && y > this.floor(w) + 1.2) w.lane = 0
   }
 
   /** Place in the queue. Both halves of a divided crowd line up with the front. */
@@ -619,9 +673,8 @@ export class Sim {
 
   private jump(w: Walker, mark: Mark) {
     const power = mark.pad ? T.PAD_JUMP : T.JUMP
-    w.body.setLinearVelocity(new Vec2(this.pace, -power))
+    w.body.setLinearVelocity(new Vec2(this.pace, -power * w.dir))
     w.jumpT = 0
-    w.mark = mark
     w.grounded = false
     w.air = T.COYOTE
     w.squash = -1
@@ -644,14 +697,15 @@ export class Sim {
       }
       w.air = 0
       w.jumpT = -1
-      w.mark = null
     } else {
       w.air += dt
       if (w.jumpT >= 0) w.jumpT += dt
     }
     this.route(w, pos.x, pos.y, platform)
+    // Follow the crest of a ramp instead of sailing off it and past the next stroke.
+    if (w.split && !w.split.flip && w.jumpT < 0 && w.air > 0 && w.air < 0.03 && vel.y < 0) w.body.setLinearVelocity(new Vec2(vel.x, 0))
 
-    // Followers copy the leader's jump, including how long the button was held.
+    // Followers hop where their front-runner did.
     if (w.grounded || (w.air < T.COYOTE && w.jumpT < 0)) {
       for (const m of this.marks) {
         if (pos.x < m.x || pos.x > m.x + (m.pad ? 1.4 : 0.9)) continue
@@ -663,18 +717,26 @@ export class Sim {
         }
       }
     }
-    // While the button is still down the jump is open-ended; afterwards its length is known.
-    // (The leader's clock is one tick ahead of everyone else's, because the button is read before this.)
-    const live = w.mark !== null && this.live.includes(w.mark)
-    const hold = live ? T.HOLD_MAX + dt : Math.min(w.mark?.hold ?? 0, T.HOLD_MAX)
-    const floating = w.mark && !w.mark.pad && w.jumpT >= 0 && w.jumpT < hold
     const weight = this.zones.some((z) => pos.x > z.from && pos.x < z.to) ? T.FLOAT : 1
-    w.body.setGravityScale(floating ? T.HOLD_GRAVITY : weight)
+    w.body.setGravityScale(weight * w.dir)
+    w.turn += (w.dir - w.turn) * (1 - Math.exp(-dt * 9))
+
+    for (const p of this.props) {
+      if (p.kind !== 'catapult' || p.lane !== w.lane || w.air < 0.15 || vel.y < 4) continue
+      const q = p.body.getPosition()
+      if (Math.abs(pos.x - q.x) > p.w / 2 + 0.1 || Math.abs(pos.y + T.RADIUS - q.y) > 0.5) continue
+      w.body.setLinearVelocity(new Vec2(this.pace, -T.FLING))
+      w.jumpT = 0
+      w.air = T.COYOTE
+      w.squash = -1.4
+      p.snap = 1
+      this.emit({ type: 'fling' })
+    }
 
     // Impatient little hops when something is in the way.
     w.stuck = blocked && vel.x < this.pace * 0.35 ? w.stuck + dt : 0
     if (w.stuck > 0.22 && w.grounded) {
-      w.body.setLinearVelocity(new Vec2(vel.x, -8))
+      w.body.setLinearVelocity(new Vec2(vel.x, -8 * w.dir))
       w.jumpT = 0
       w.stuck = 0
       w.squash = -0.6
@@ -701,6 +763,7 @@ export class Sim {
       if (!s.joined && Math.abs(s.x - pos.x) < 0.95 && Math.abs(s.y - T.RADIUS - pos.y) < 1.1) {
         s.joined = true
         this.recruit(s.x, s.y - T.RADIUS, -5)
+        if (s.bubble) this.emit({ type: 'pop' })
       }
     }
 
@@ -719,7 +782,7 @@ export class Sim {
       this.eaten.add(w)
       this.doomed.add(w)
     }
-    if (pos.y > this.floor(w) + 2.7 || pos.x < this.camX - 2) this.doomed.add(w)
+    if ((pos.y - this.floor(w)) * w.dir > 2.7 || pos.x < this.camX - 2) this.doomed.add(w)
   }
 
   private eat(by: Walker) {
@@ -728,7 +791,7 @@ export class Sim {
     if (this.bank < T.DOTS_PER_WALKER) return
     this.bank = 0
     const p = by.body.getPosition()
-    this.recruit(p.x, p.y, by.grounded ? -5 : by.body.getLinearVelocity().y, by)
+    this.recruit(p.x, p.y, by.grounded ? -5 * by.dir : by.body.getLinearVelocity().y, by)
   }
 
   /** Split off from a parent, the newcomer finishes the same jump; otherwise it hops in on its own. */
@@ -741,7 +804,8 @@ export class Sim {
     w.jumpT = 0
     if (parent) {
       w.jumpT = parent.grounded ? 0 : parent.jumpT
-      w.mark = parent.grounded ? null : parent.mark
+      w.dir = parent.dir
+      w.turn = parent.turn
       w.used = [...parent.used]
       w.lane = parent.lane
       w.split = parent.split
@@ -763,8 +827,8 @@ export class Sim {
     w.body.setGravityScale(1)
     w.body.setFixedRotation(false)
     w.body.setAngularVelocity((this.rnd() - 0.5) * 22)
-    const fell = p.y > this.floor(w) + 1
-    w.body.setLinearVelocity(fell ? new Vec2(v.x * 0.5, -9) : new Vec2(this.pace * 0.55 + (this.rnd() - 0.5) * 4, -14))
+    const fell = (p.y - this.floor(w)) * w.dir > 1
+    w.body.setLinearVelocity(fell ? new Vec2(v.x * 0.5, -9 * w.dir) : new Vec2(this.pace * 0.55 + (this.rnd() - 0.5) * 4, -14))
     if (this.snatched.delete(w)) {
       w.body.setGravityScale(0)
       w.body.setAngularVelocity(1)
@@ -815,6 +879,9 @@ export class Sim {
     this.camY += (this.level.baseline(this.camX + this.lead) - this.lift - this.camY) * (1 - Math.exp(-dt * 2.6))
     if (this.phase === 'play') this.steps += this.pace * dt * this.walkers.length
 
+    const wide = this.wides.reduce((z, q) => (this.camX + this.lead > q.from - 7 && this.camX + this.lead < q.to ? Math.min(z, q.zoom) : z), 1)
+    this.zoom += (wide - this.zoom) * (1 - Math.exp(-dt * 2.4))
+
     if (this.phase === 'title') this.attract(dt)
     this.chase(dt)
     this.level.fill()
@@ -826,16 +893,14 @@ export class Sim {
       for (const head of heads) {
         if (this.answered.has(head.lane) || !(head.grounded || (head.air < T.COYOTE && head.jumpT < 0))) continue
         const p = head.body.getPosition()
-        const mark: Mark = { id: ++this.lastMarkId, x: p.x, y: p.y + T.RADIUS, hold: 0, pulse: 1, pad: false, lane: head.lane }
+        const mark: Mark = { id: ++this.lastMarkId, x: p.x, y: p.y + T.RADIUS * head.dir, pulse: 1, pad: false, lane: head.lane, flip: head.dir < 0 }
         this.marks.push(mark)
-        if (this.held) this.live.push(mark)
         this.answered.add(head.lane)
         this.jump(head, mark)
         this.emit({ type: 'jump', leader: true, strength: 1 })
       }
       if (heads.every((h) => this.answered.has(h.lane))) this.buffer = 0
     }
-    if (this.held) for (const m of this.live) m.hold += dt
 
     const n = this.walkers.length
     const { list, length } = this.ranks()
@@ -888,6 +953,10 @@ export class Sim {
       if (p.kind === 'bomb') {
         if (p.limit !== undefined && q.x > p.limit) p.fuse ??= 0
         if (p.fuse !== undefined && (p.fuse -= dt) <= 0) this.explode(p, q.x, q.y)
+      } else if (p.kind === 'gate' && (p.hits ?? 0) >= 3) {
+        p.spent = true
+        for (const dy of [-1.2, 0, 1.2]) this.puffs.push({ x: q.x, y: q.y + dy, t: 0, big: true })
+        this.emit({ type: 'crack' })
       } else if (p.kind === 'cage' && ((p.hits ?? 0) >= 3 || (p.limit !== undefined && q.x > p.limit))) {
         this.open(p, q.x, q.y)
       }
@@ -903,7 +972,6 @@ export class Sim {
       p.spent = true
       w.body.setLinearVelocity(new Vec2(this.pace, -10))
       w.jumpT = -1
-      w.mark = null
       w.air = T.COYOTE
       w.squash = 1
       this.puffs.push({ x: at.x, y: at.y, t: 0, big: true })
@@ -967,6 +1035,7 @@ export class Sim {
     for (const s of this.strays) if (s.vx && s.x < this.camX + this.viewW + 1) s.x += s.vx * dt
     for (const p of this.props) {
       if (p.bridge) this.sway(p, dt)
+      if (p.snap) p.snap *= Math.exp(-dt * 6)
       if (p.sweep) {
         const s = p.sweep
         const v = s.amp * s.speed * Math.cos(this.time * s.speed + s.phase)
@@ -1034,6 +1103,7 @@ export class Sim {
     this.chases = this.chases.filter((c) => c.to > this.camX)
     this.splits = this.splits.filter((s) => s.to > edge)
     this.zones = this.zones.filter((z) => z.to > edge)
+    this.wides = this.wides.filter((z) => z.to > edge)
     for (const p of this.puffs) p.t += dt
     this.puffs = this.puffs.filter((p) => p.t < 0.4)
 
