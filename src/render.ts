@@ -1,5 +1,5 @@
 import { layout } from './glyphs.ts'
-import type { Hoop, Mark, Prop, Sim, Walker } from './sim.ts'
+import type { Hoop, Mark, Prop, Sim, Split, Walker, Zone } from './sim.ts'
 import { DOTS_PER_WALKER, RADIUS } from './tuning.ts'
 
 const INK = '#1c1b19'
@@ -33,7 +33,7 @@ const hash = (n: number) => {
   return s - Math.floor(s)
 }
 
-type Pose = { phase: number; air: boolean; mouth: number; squash: number; flail?: boolean; solid?: boolean }
+type Pose = { phase: number; air: boolean; mouth: number; squash: number; flail?: boolean; solid?: boolean; halo?: number }
 
 export class Renderer {
   viewW = 20
@@ -47,6 +47,8 @@ export class Renderer {
   private horizon = 8
   private safeTop = 0
   private count = 0
+  /** Where the divider's arrow points right now, -1 up to 1 down. */
+  private arrows = new WeakMap<Split, number>()
   private countAt = 0
 
   constructor(canvas: HTMLCanvasElement) {
@@ -177,7 +179,9 @@ export class Renderer {
       }
     }
 
-    for (const p of sim.props) if (p.right > x0 - 4 && p.px - p.w < x1 + 4) this.prop(p, alpha, pass, camY)
+    for (const z of sim.zones) if (z.from < x1 && z.to > x0) this.zone(z, pass, sim.time)
+    for (const s of sim.splits) if (s.from < x1) this.divider(s, pass)
+    for (const p of sim.props) if (p.right > x0 - 4 && p.px - p.w < x1 + 4) this.prop(p, alpha, pass, camY, sim.time)
     for (const m of sim.marks) if (m.x > x0 && m.x < x1) this.mark(m, pass)
 
     for (const h of sim.hoops) if (h.x < x1) this.hoop(h, pass, false)
@@ -243,7 +247,44 @@ export class Renderer {
     c.restore()
   }
 
-  private prop(p: Prop, alpha: number, pass: Pass, camY: number) {
+  /** The knob between the roads points at the way the next walker will go. */
+  private divider(s: Split, pass: Pass) {
+    const c = this.ctx
+    let a = this.arrows.get(s) ?? 0
+    if (pass === EDGE) {
+      a += ((s.next ? -1 : 1) - a) * 0.45
+      this.arrows.set(s, a)
+    }
+    c.save()
+    c.translate(s.from + 3.7, s.y - 0.1)
+    c.beginPath()
+    c.arc(0, 0, 0.42, 0, 7)
+    this.pen(pass, 0.12, 'paper')
+    c.rotate(a * 0.75)
+    c.beginPath()
+    c.moveTo(-0.24, 0)
+    c.lineTo(0.22, 0)
+    c.moveTo(0.04, -0.17)
+    c.lineTo(0.22, 0)
+    c.lineTo(0.04, 0.17)
+    this.pen(pass, 0.11, undefined, 0.02)
+    c.restore()
+  }
+
+  /** Little rings drift upwards where nobody weighs much. */
+  private zone(z: Zone, pass: Pass, time: number) {
+    const c = this.ctx
+    for (let i = 0; i * 1.7 < z.to - z.from; i++) {
+      const k = (time * (0.12 + hash(i) * 0.1) + hash(i + 9)) % 1
+      const r = (0.1 + hash(i + 4) * 0.14) * Math.min(1, (1 - k) * 4, k * 6)
+      if (r < 0.02) continue
+      c.beginPath()
+      c.arc(z.from + i * 1.7 + Math.sin(time + i) * 0.25, z.y + 1.5 - k * 9, r, 0, 7)
+      this.pen(pass, 0.09, undefined, 0.12)
+    }
+  }
+
+  private prop(p: Prop, alpha: number, pass: Pass, camY: number, time: number) {
     const c = this.ctx
     const q = p.body.getPosition()
     const x = mix(p.px, q.x, alpha)
@@ -273,6 +314,84 @@ export class Renderer {
       return
     }
 
+    if (p.kind === 'teeth') {
+      const n = Math.round(p.w / 0.85)
+      // Two threads hold it up; the teeth all share one gum.
+      c.beginPath()
+      for (const tx of [x + 0.7, x + p.w - 0.7]) {
+        c.moveTo(tx, y - p.h)
+        c.lineTo(tx, p.lane === 0 ? y - p.h - 0.9 : camY - this.horizon - 2)
+      }
+      this.pen(pass, 0.09, undefined, 0.12)
+      c.beginPath()
+      c.moveTo(x + 0.08, y - p.h)
+      for (let i = 0; i < n; i++) {
+        c.lineTo(x + (i + 0.5) * 0.85, y - 0.08)
+        c.lineTo(x + (i + 1) * 0.85 - (i === n - 1 ? 0.08 : 0), y - p.h)
+      }
+      c.closePath()
+      this.pen(pass, PEN, 'ink')
+      return
+    }
+    if (p.kind === 'grunt') {
+      c.save()
+      c.translate(x, y)
+      c.scale(-1, 1)
+      if (p.foe?.spiky) {
+        c.beginPath()
+        for (const t of [-2.75, -2.1, -1.45]) {
+          c.moveTo(Math.cos(t - 0.26) * 0.42, -0.3 + Math.sin(t - 0.26) * 0.42)
+          c.lineTo(Math.cos(t) * 0.86, -0.3 + Math.sin(t) * 0.86)
+          c.lineTo(Math.cos(t + 0.26) * 0.42, -0.3 + Math.sin(t + 0.26) * 0.42)
+        }
+        this.pen(pass, 0.1, 'ink')
+      }
+      const mouth = 0.2 + 0.25 * Math.abs(Math.sin(time * 6 + p.right))
+      this.walker(pass, { phase: time * (p.foe?.speed ? 8 : 0) + p.right, air: false, mouth, squash: 0, solid: true, halo: HALO })
+      c.restore()
+      return
+    }
+    if (p.kind === 'bird') {
+      const flap = Math.sin(time * (p.foe?.full ? 26 : 15) + p.right)
+      c.save()
+      c.translate(x, y)
+      // Beak and forked tail.
+      c.beginPath()
+      c.moveTo(-0.62, 0.1)
+      c.lineTo(-0.28, -0.12)
+      c.lineTo(-0.24, 0.14)
+      c.closePath()
+      c.moveTo(0.2, 0)
+      c.lineTo(0.72, 0.02)
+      c.lineTo(0.56, 0.12)
+      c.lineTo(0.68, 0.26)
+      c.closePath()
+      this.pen(pass, 0.08, 'ink')
+      c.beginPath()
+      c.ellipse(0, 0.04, 0.32, 0.2, 0.12, 0, 7)
+      this.pen(pass, 0.1, 'ink')
+      // Two long wings, always spread: that is what makes it a bird.
+      const tip = -0.42 - flap * 0.5
+      c.beginPath()
+      c.moveTo(-0.12, 0)
+      c.quadraticCurveTo(-0.3, tip * 0.9 - 0.25, -0.72, tip)
+      c.quadraticCurveTo(-0.2, tip * 0.5, 0.1, 0.02)
+      c.closePath()
+      c.moveTo(-0.06, 0)
+      c.quadraticCurveTo(0.3, tip * 0.9 - 0.3, 0.86, tip)
+      c.quadraticCurveTo(0.42, tip * 0.4, 0.26, 0.04)
+      c.closePath()
+      this.pen(pass, 0.08, 'ink')
+      if (pass === PRINT) {
+        c.beginPath()
+        c.arc(-0.19, 0, 0.05, 0, 7)
+        c.fillStyle = PAPER
+        c.fill()
+      }
+      c.restore()
+      return
+    }
+
     if (p.kind === 'wrecker' && p.pivot) {
       c.beginPath()
       c.moveTo(p.pivot.x, p.pivot.y)
@@ -283,7 +402,7 @@ export class Renderer {
       this.pen(pass, PEN, 'ink')
     }
     // Balls that have not dropped yet hang on a string from above.
-    if (p.kind === 'ball' && p.wakeAt !== undefined && y < camY - 7) {
+    if ((p.kind === 'ball' || p.kind === 'bomb') && p.wakeAt !== undefined && y < camY - 7) {
       c.beginPath()
       c.moveTo(x, y)
       c.lineTo(x, camY - this.horizon - 2)
@@ -384,6 +503,12 @@ export class Renderer {
         break
       case 'plank': {
         const long = Math.max(w, h) - 0.06
+        if (p.rope) {
+          c.moveTo(-0.5, 0)
+          c.lineTo(0.5, 0)
+          this.pen(pass, 0.06, undefined, 0.09)
+          break
+        }
         if (w > h) {
           c.moveTo(-long, 0)
           c.lineTo(long, 0)
@@ -408,6 +533,16 @@ export class Renderer {
         }
         break
       }
+      case 'slab':
+        c.rect(-w, -h, w * 2, h * 2)
+        this.pen(pass, PEN, 'paper')
+        c.beginPath()
+        for (const side of [-1, 1]) {
+          c.moveTo(side * (w - 0.24), 0)
+          c.lineTo(side * (w - 0.24), 0.01)
+        }
+        this.pen(pass, 0.13)
+        break
       case 'tile':
         c.rect(-w, -h, w * 2, h * 2)
         this.pen(pass, PEN, 'paper')
@@ -502,7 +637,7 @@ export class Renderer {
       c.lineTo(heelX, heelY)
       c.lineTo(heelX + Math.cos(toe) * 0.18, heelY + Math.sin(toe) * 0.18)
     }
-    const halo = o.solid ? HALO / 3 : HALO
+    const halo = o.halo ?? (o.solid ? HALO / 3 : HALO)
     this.pen(pass, PEN, undefined, halo)
 
     face()

@@ -28,26 +28,46 @@ const empty = (): Result => ({ times: [], seen: {}, fell: {}, hit: {}, left: {},
 
 function play(run: number, out: Result) {
   const err = seeded(run + 9000)
+  let fallen = 0
+  let panicAt = Infinity
   const sim: Sim = new Sim('play', 20, (e) => {
     if (e.type === 'join') out.won++
     if (e.type !== 'die') return
     out.lost++
-    const p = sim.fallen[sim.fallen.length - 1].body.getPosition()
+    // Two down since the last tap: a person would hit the button by now.
+    if (++fallen === 2) panicAt = sim.time + 0.25
+    const w = sim.fallen[sim.fallen.length - 1]
+    const p = w.body.getPosition()
     const name = sim.level.log.filter((s) => s.x <= p.x + 1).pop()?.name ?? 'start'
-    count(p.x < sim.camX ? out.left : p.y > sim.level.baseline(p.x) + 1 ? out.fell : out.hit, name)
+    count(p.x < sim.camX ? out.left : p.y > sim.floor(w) + 1 ? out.fell : out.hit, name)
   }, seeded(run + 1))
 
   let cue = 0
+  let tapped = 0
   let releaseAt = -1
   let offset = 0
   while (sim.phase === 'play' && sim.time < LIMIT) {
     const lead = sim.leader
     const next = sim.level.cues[cue]
-    if (lead && next && lead.body.getPosition().x >= next.x + offset) {
+    const x = lead?.body.getPosition().x ?? 0
+    // Still in the air at the ideal spot? Tap as soon as the feet are down, unless it is far too late.
+    if (lead && next && x >= next.x + offset && (lead.grounded || x > next.x + offset + 0.7)) {
       sim.press()
+      tapped = sim.time
+      fallen = 0
+      panicAt = Infinity
       releaseAt = sim.time + next.hold + (err() - 0.5) * sloppy
       cue++
       offset = (err() + err() - 1) * sloppy * 2 * sim.pace
+    }
+    if (sim.time > panicAt) {
+      panicAt = Infinity
+      fallen = 0
+      if (sim.time - tapped > 0.4) {
+        sim.press()
+        tapped = sim.time
+        releaseAt = sim.time + 0.1
+      }
     }
     if (releaseAt >= 0 && sim.time >= releaseAt) {
       sim.release()

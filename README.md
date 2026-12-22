@@ -10,9 +10,13 @@ A one-button physics game about keeping a procession of little marching creature
 behind hops when they reach them. **Hold** to leap further; the followers copy that too.
 
 - Outlined things are toys: push, ride or topple them. Solid black kills.
-- Eight dots make a new walker. Strays and oncoming processions join when touched.
+- When the road divides, half the crowd goes each way and one tap makes both front-runners hop.
+  Mind both roads. High platforms are a choice: more friends up there, more trouble below.
+- Black ones trade one for one. Land on them, or topple a toy onto them. The spiky ones can't be
+  landed on. Birds fly at hopping height.
+- Ten dots make a new walker. Strays and oncoming processions join when touched.
 - Hop through a hoop and you split in two. Knock a cage three times to free who is inside.
-- Bombs light on the first touch. Saws show their reach. When the giant comes, don't dawdle.
+- Bombs light on the first touch and take the road with them. Saws show their reach. When the giant comes, don't dawdle.
 - Every walker's steps count, so a big crowd scores faster.
 - `P` or `Esc` pauses, `M` mutes. The band gains instruments as the crowd grows.
 

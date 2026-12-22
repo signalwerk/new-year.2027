@@ -180,6 +180,13 @@ export class Band {
       case 'gulp':
         this.tone('sine', 320, 60, t, 0.14, 0.5)
         break
+      case 'stomp':
+        this.tone('square', 190, 520, t, 0.09, 0.16)
+        this.hiss(1200, t, 0.06, 0.4)
+        break
+      case 'flip':
+        this.tone('triangle', e.up ? 990 : 660, e.up ? 990 : 660, t, 0.03, 0.12)
+        break
       case 'over':
         ;[67, 64, 60, 55].forEach((n, i) => this.tone('triangle', hz(n), hz(n) * 0.97, t + 0.15 + i * 0.17, 0.26, 0.35))
         break
