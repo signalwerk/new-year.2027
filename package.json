@@ -1,30 +1,20 @@
 {
-  "name": "dino-defenders",
+  "name": "single-file",
   "private": true,
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc --noEmit && vite build && node scripts/offline.mjs",
-    "preview": "vite preview",
-    "test": "tsx --test tests/*.test.ts",
-    "test:browser": "node tests/browser.mjs",
-    "test:production": "npm run build && node tests/browser.mjs --prod",
-    "portraits": "node scripts/portraits.mjs",
-    "format": "prettier --write src scripts tests index.html vite.config.ts tsconfig.json"
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host",
+    "playtest": "node tools/playtest.ts"
   },
   "dependencies": {
-    "@fontsource-variable/nunito": "^5.3.1",
-    "@fontsource/lilita-one": "^5.3.1",
-    "three": "^0.187.0"
+    "planck": "^1.5.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "@types/three": "^0.187.0",
-    "playwright-core": "^1.66.0",
-    "prettier": "^3.10.3",
-    "tsx": "^4.23.16",
-    "typescript": "^7.0.2",
-    "vite": "^8.4.4"
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5"
   }
 }

@@ -1,0 +1,95 @@
+/**
+ * Headless playtest: a bot with human-ish timing errors plays many seeded runs,
+ * spread over several processes.
+ *   npm run playtest -- [runs] [timing error in ms]
+ */
+import { spawn } from 'node:child_process'
+import { availableParallelism } from 'node:os'
+import { fileURLToPath } from 'node:url'
+import { Sim } from '../src/sim.ts'
+
+type Tally = Record<string, number>
+type Result = { times: number[]; seen: Tally; fell: Tally; hit: Tally; left: Tally; peak: number; steps: number }
+
+const runs = Number(process.argv[2] ?? 60)
+const sloppy = Number(process.argv[3] ?? 45) / 1000
+const part = process.argv[4] === undefined ? -1 : Number(process.argv[4])
+const parts = Number(process.argv[5] ?? Math.max(1, Math.min(8, availableParallelism() - 2)))
+const LIMIT = 240
+
+const seeded = (a: number) => () => {
+  a = (a + 0x6d2b79f5) | 0
+  let t = Math.imul(a ^ (a >>> 15), 1 | a)
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+}
+const count = (t: Tally, k: string, by = 1) => (t[k] = (t[k] ?? 0) + by)
+const empty = (): Result => ({ times: [], seen: {}, fell: {}, hit: {}, left: {}, peak: 0, steps: 0 })
+
+function play(run: number, out: Result) {
+  const err = seeded(run + 9000)
+  const sim: Sim = new Sim('play', 20, (e) => {
+    if (e.type !== 'die') return
+    const p = sim.fallen[sim.fallen.length - 1].body.getPosition()
+    const name = sim.level.log.filter((s) => s.x <= p.x + 1).pop()?.name ?? 'start'
+    count(p.x < sim.camX ? out.left : p.y > sim.level.baseline(p.x) + 1 ? out.fell : out.hit, name)
+  }, seeded(run + 1))
+
+  let cue = 0
+  let releaseAt = -1
+  let offset = 0
+  while (sim.phase === 'play' && sim.time < LIMIT) {
+    const lead = sim.leader
+    const next = sim.level.cues[cue]
+    if (lead && next && lead.body.getPosition().x >= next.x + offset) {
+      sim.press()
+      releaseAt = sim.time + next.hold + (err() - 0.5) * sloppy
+      cue++
+      offset = (err() + err() - 1) * sloppy * 2 * sim.pace
+    }
+    if (releaseAt >= 0 && sim.time >= releaseAt) {
+      sim.release()
+      releaseAt = -1
+    }
+    sim.step()
+  }
+  for (const s of sim.level.log) if (s.x < sim.camX + sim.lead) count(out.seen, s.name)
+  out.times.push(sim.time)
+  out.peak += sim.peak
+  out.steps += sim.steps
+}
+
+if (part >= 0) {
+  const out = empty()
+  for (let run = part; run < runs; run += parts) play(run, out)
+  process.stdout.write(JSON.stringify(out))
+} else {
+  const all = empty()
+  const results = await Promise.all(
+    Array.from({ length: parts }, (_, i) =>
+      new Promise<Result>((resolve, reject) => {
+        const args = [fileURLToPath(import.meta.url), String(runs), String(sloppy * 1000), String(i), String(parts)]
+        const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'inherit'] })
+        let text = ''
+        child.stdout.on('data', (d) => (text += d))
+        child.on('close', (code) => (code ? reject(new Error(`part ${i} exited with ${code}`)) : resolve(JSON.parse(text))))
+      }),
+    ),
+  )
+  for (const r of results) {
+    all.times.push(...r.times)
+    all.peak += r.peak
+    all.steps += r.steps
+    for (const key of ['seen', 'fell', 'hit', 'left'] as const) for (const k in r[key]) count(all[key], k, r[key][k])
+  }
+  all.times.sort((a, b) => a - b)
+  const q = (p: number) => all.times[Math.floor((all.times.length - 1) * p)].toFixed(0)
+  console.log(`${runs} runs, survival s: p10 ${q(0.1)}  median ${q(0.5)}  p90 ${q(0.9)} (capped at ${LIMIT})`)
+  console.log(`avg peak crowd ${(all.peak / runs).toFixed(1)}   avg steps ${(all.steps / runs).toFixed(0)}`)
+  console.table(
+    Object.fromEntries(Object.keys(all.seen).sort().map((k) => {
+      const [fell, hit, left] = [all.fell[k] ?? 0, all.hit[k] ?? 0, all.left[k] ?? 0]
+      return [k, { seen: all.seen[k], fell, hit, left, perVisit: +((fell + hit + left) / all.seen[k]).toFixed(2) }]
+    })),
+  )
+}

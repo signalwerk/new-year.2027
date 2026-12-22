@@ -1,175 +1,163 @@
-import type { Effect } from './battle'
-export class AudioKit {
-  muted = false
-  private ctx?: AudioContext
-  private volume?: GainNode
-  private last: Record<string, number> = {}
+import type { SimEvent } from './sim.ts'
+
+/** A tiny marching band. The bigger the crowd, the more instruments join in. */
+const BASS = [48, 53, 55, 48]
+const FIFTH = [55, 60, 50, 55]
+const CHORD = [[64, 67], [65, 69], [65, 71], [64, 67]]
+const TUNE = [
+  76, 0, 79, 76, 72, 0, 76, 0, 77, 0, 81, 77, 72, 0, 0, 74, 74, 0, 79, 74, 71, 0, 74, 0, 72, 76, 79, 76, 72, 0, 0, 0,
+  72, 72, 76, 0, 79, 79, 76, 0, 81, 79, 77, 0, 72, 0, 77, 0, 79, 77, 74, 0, 71, 0, 74, 0, 76, 74, 72, 0, 72, 0, 0, 0,
+]
+const SCALE = [72, 74, 76, 77, 79, 81, 83, 84, 86, 88]
+const hz = (midi: number) => 440 * 2 ** ((midi - 69) / 12)
+
+export class Band {
+  muted: boolean
+  private ctx: AudioContext | null = null
+  private out!: GainNode
+  private music!: GainNode
+  private noise!: AudioBuffer
+  private nextAt = 0
+  private beat = 0
+
+  constructor(muted: boolean) {
+    this.muted = muted
+  }
+
+  /** Must be called from a user gesture. */
   unlock() {
-    if (this.muted || !window.AudioContext) return
     if (!this.ctx) {
-      const c = (this.ctx = new AudioContext())
-      this.volume = c.createGain()
-      this.volume.gain.value = 0.42
-      this.volume.connect(c.destination)
+      try {
+        this.ctx = new AudioContext()
+      } catch {
+        return
+      }
+      const c = this.ctx
+      const limiter = c.createDynamicsCompressor()
+      limiter.connect(c.destination)
+      this.out = c.createGain()
+      this.out.gain.value = this.muted ? 0 : 0.8
+      this.out.connect(limiter)
+      this.music = c.createGain()
+      this.music.gain.value = 0.55
+      this.music.connect(this.out)
+      this.noise = c.createBuffer(1, c.sampleRate / 2, c.sampleRate)
+      const data = this.noise.getChannelData(0)
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
     }
-    if (this.ctx.state === 'suspended') void this.ctx.resume()
+    if (this.ctx.state !== 'running') void this.ctx.resume()
   }
-  toggle() {
-    this.muted = !this.muted
-    this.unlock()
-    if (this.volume) this.volume.gain.value = this.muted ? 0 : 0.42
-    this.play('tap')
+
+  setMuted(m: boolean) {
+    this.muted = m
+    if (this.ctx) this.out.gain.setTargetAtTime(m ? 0 : 0.8, this.ctx.currentTime, 0.02)
   }
-  play(cue: Effect | 'tap' | 'error' | 'select' | 'clear' | 'ready', value = 0) {
+
+  sleep() {
+    if (this.ctx?.state === 'running') void this.ctx.suspend()
+  }
+
+  private tone(type: OscillatorType, from: number, to: number, at: number, len: number, vol: number, dest: AudioNode = this.out) {
+    const c = this.ctx!
+    const o = c.createOscillator()
+    const g = c.createGain()
+    o.type = type
+    o.frequency.setValueAtTime(from, at)
+    if (to !== from) o.frequency.exponentialRampToValueAtTime(to, at + len)
+    g.gain.setValueAtTime(0.0001, at)
+    g.gain.exponentialRampToValueAtTime(vol, at + 0.008)
+    g.gain.exponentialRampToValueAtTime(0.0001, at + len)
+    o.connect(g).connect(dest)
+    o.start(at)
+    o.stop(at + len + 0.02)
+  }
+
+  private hiss(freq: number, at: number, len: number, vol: number, dest: AudioNode = this.out) {
+    const c = this.ctx!
+    const s = c.createBufferSource()
+    const f = c.createBiquadFilter()
+    const g = c.createGain()
+    s.buffer = this.noise
+    f.type = 'bandpass'
+    f.frequency.value = freq
+    g.gain.setValueAtTime(vol, at)
+    g.gain.exponentialRampToValueAtTime(0.0001, at + len)
+    s.connect(f).connect(g).connect(dest)
+    s.start(at, Math.random() * 0.2, len + 0.02)
+  }
+
+  /** Call every frame; schedules the music slightly ahead. */
+  march(playing: boolean, crowd: number, pace: number) {
     const c = this.ctx
-    if (!c || this.muted || c.state !== 'running') return
+    if (!c || c.state !== 'running') return
+    if (!playing) {
+      this.nextAt = 0
+      this.beat = 0
+      return
+    }
+    if (this.nextAt < c.currentTime) this.nextAt = c.currentTime + 0.04
+    const step = 60 / (62 + pace * 9.5) / 2
+    while (this.nextAt < c.currentTime + 0.12) {
+      this.note(this.beat++, this.nextAt, step, crowd)
+      this.nextAt += step
+    }
+  }
+
+  private note(i: number, at: number, step: number, crowd: number) {
+    const s = i % 8
+    const bar = Math.floor(i / 8) % 4
+    const m = this.music
+    if (s % 4 === 0) {
+      this.tone('triangle', hz(s ? FIFTH[bar] : BASS[bar]) / 2, hz(s ? FIFTH[bar] : BASS[bar]) / 2, at, step * 1.7, 0.6, m)
+      this.tone('sine', 130, 45, at, 0.12, 0.6, m)
+    }
+    if (crowd >= 2 && s % 4 === 2) this.hiss(1900, at, 0.09, 0.4, m)
+    if (crowd >= 4 && s % 4 === 2) for (const n of CHORD[bar]) this.tone('triangle', hz(n), hz(n), at, step * 0.8, 0.13, m)
+    if (crowd >= 6) {
+      const n = TUNE[i % TUNE.length]
+      if (n) this.tone('square', hz(n), hz(n), at, step * 0.95, 0.055, m)
+      if (n && crowd >= 14) this.tone('square', hz(n + 12), hz(n + 12), at, step * 0.6, 0.022, m)
+    }
+    if (crowd >= 10 && s % 2 === 1) this.hiss(7000, at, 0.04, 0.22, m)
+    if (crowd >= 18 && s >= 6) for (const d of [0, 0.5]) this.hiss(2300, at + step * d, 0.05, 0.25, m)
+  }
+
+  play(e: SimEvent) {
+    const c = this.ctx
+    if (!c || c.state !== 'running') return
     const t = c.currentTime
-    if (t - (this.last[cue] ?? -1) < (cue === 'hit' ? 0.095 : 0.062)) return
-    this.last[cue] = t
-    const beep = (f: number, end: number, d: number, v = 0.24, delay = 0, type: OscillatorType = 'sine') => {
-      const g = c.createGain(),
-        o = c.createOscillator()
-      const a = t + delay
-      o.type = type
-      o.frequency.setValueAtTime(f, a)
-      o.frequency.exponentialRampToValueAtTime(end, a + d)
-      g.gain.setValueAtTime(0.0001, a)
-      g.gain.exponentialRampToValueAtTime(v, a + 0.009)
-      g.gain.exponentialRampToValueAtTime(0.0001, a + d)
-      o.connect(g).connect(this.volume!)
-      o.start(a)
-      o.stop(a + d + 0.01)
-    }
-    const tune = (notes: number[], dur = 0.124) => {
-      notes.forEach((f, i) => {
-        beep(f * 0.97, f, 0.43, 0.29, i * dur, 'triangle')
-        beep(f * 2, f * 2, 0.265, 0.079, i * dur)
-      })
-    }
-    switch (cue) {
-      case 'drop':
-        beep(570, 803, 0.112, 0.072)
+    switch (e.type) {
+      case 'jump':
+        if (e.leader) this.tone('triangle', 300, 720, t, 0.13, 0.4)
+        else this.tone('triangle', 420 + 300 * e.strength, 800 + 300 * e.strength, t, 0.07, 0.1)
         break
-      case 'stampede':
-        tune([196, 247, 294, 392, 392, 523], 0.085)
-        for (let i = 0; i < 15; i++) {
-          beep(i % 2 ? 172 : 143, 41, 0.24, 0.45, i * 0.145, 'triangle')
-          beep(112, 36, 0.16, 0.39, i * 0.145 + 0.072)
-        }
+      case 'pad':
+        this.tone('sine', 200, 900, t, 0.22, 0.22)
         break
-      case 'gift':
-      case 'charged':
-        tune([440, 554, 659, 880, 1109], 0.092)
+      case 'land':
+        this.tone('sine', 150, 70, t, 0.06, 0.14)
         break
-      case 'dig':
-        beep(108, 332, 0.21, 0.25, 0, 'triangle')
-        beep(232, 86, 0.24, 0.19, 0.113)
+      case 'dot': {
+        const f = hz(SCALE[Math.min(e.bank, SCALE.length) - 1])
+        this.tone('square', f, f, t, 0.07, 0.09)
+        break
+      }
+      case 'join':
+        ;[72, 76, 79, 84].forEach((n, i) => this.tone('square', hz(n), hz(n), t + i * 0.055, 0.1, 0.1))
+        break
+      case 'die':
+        this.tone('sawtooth', 520, 90, t, 0.34, 0.16)
+        this.hiss(900, t, 0.1, 0.3)
         break
       case 'bonk':
-        beep(187, 47, 0.24, 0.61, 0, 'triangle')
-        beep(255, 919, 0.19, 0.29, 0.054)
-        beep(919, 460, 0.21, 0.18, 0.208)
+        this.tone('sine', 230, 90, t, 0.09, 0.25 * e.force)
         break
-      case 'save':
-        tune([659, 988, 1319], 0.081)
+      case 'crack':
+        this.hiss(3000, t, 0.05, 0.4)
         break
-      case 'rescue':
-        tune([523, 1046, 784])
+      case 'over':
+        ;[67, 64, 60, 55].forEach((n, i) => this.tone('triangle', hz(n), hz(n) * 0.97, t + 0.15 + i * 0.17, 0.26, 0.35))
         break
-      case 'pet':
-        beep(484, 850, 0.156)
-        beep(691, 1106, 0.18, 0.19, 0.124)
-        break
-      case 'win':
-        tune([392, 523, 659, 784, 659, 784, 1046, 1318, 1568], 0.139)
-        break
-      case 'lose':
-        tune([440, 392, 349, 330, 262, 220], 0.2)
-        break
-      case 'wave':
-        tune([330, 495, 660])
-        break
-      case 'clear':
-        tune([587, 784, 987, 1174])
-        break
-      case 'heal':
-        beep(621, 936, 0.29, 0.081)
-        break
-      case 'tide':
-      case 'vent':
-        beep(234, 77, 0.41, 0.17, 0, 'triangle')
-        break
-      case 'pop':
-        beep(204, 890, 0.19, 0.29)
-        beep(360, 1480, 0.21, 0.2, 0.103)
-        break
-      case 'ready':
-      case 'hatch':
-        beep(604, 1301, 0.17, 0.13)
-        break
-      case 'rally':
-        beep(330, 660, 0.23)
-        beep(615, 992, 0.33, 0.2, 0.13)
-        break
-      case 'stolen':
-        beep(294, 69, 0.47, 0.42, 0, 'triangle')
-        break
-      case 'inhale':
-        beep(145, 375, 0.94, 0.142, 0, 'triangle')
-        beep(190, 455, 0.61, 0.17, 0.53)
-        break
-      case 'sneeze':
-        beep(700, 126, 0.33, 0.42, 0, 'triangle')
-        beep(320, 53, 0.46, 0.39, 0.12, 'triangle')
-        beep(912, 470, 0.2, 0.16, 0.35)
-        break
-      case 'bubbles':
-      case 'flood':
-        for (let i = 0; i < 6; i++) beep(255 + i * 67, 446 + i * 173, 0.16, 0.18, i * 0.082)
-        break
-      case 'popBubble':
-        beep(450, 1540, 0.134, 0.28)
-        break
-      case 'pals':
-        beep(780, 1060, 0.136, 0.087)
-        beep(990, 1396, 0.119, 0.086, 0.135)
-        break
-      case 'rumble':
-        beep(114, 45, 0.54, 0.26, 0, 'triangle')
-        beep(148, 78, 0.51, 0.21, 0.33, 'triangle')
-        break
-      case 'roll':
-        for (let i = 0; i < 12; i++) beep(i % 2 ? 109 : 128, 43, 0.29, 0.22, 0.249 * i, 'triangle')
-        break
-      case 'slam':
-      case 'impact':
-        beep(89, 24, 0.72, 0.64)
-        beep(212, 51, 0.58, 0.37, 0.063, 'triangle')
-        beep(86, 28, 0.44, 0.38, 0.24)
-        break
-      case 'knock':
-        beep(156, 28, 0.52, 0.59)
-        beep(240, 45, 0.33, 0.36, 0.085, 'triangle')
-        break
-      case 'coin':
-        beep(760 + Math.min(20, value) * 15, 1220, 0.132, 0.18)
-        beep(1350, 1450, 0.237, 0.087, 0.063)
-        break
-      case 'hit':
-        beep(183 + ((t * 37) % 80), 65, 0.129, 0.197, 0, 'triangle')
-        break
-      case 'seed':
-        beep(550, 133, 0.19, 0.147)
-        break
-      case 'error':
-        beep(221, 145, 0.28, 0.24, 0, 'triangle')
-        break
-      case 'select':
-      case 'flag':
-        beep(365, 793, 0.16)
-        break
-      default:
-        beep(580, 381, 0.11)
     }
   }
 }

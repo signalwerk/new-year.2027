@@ -1,0 +1,522 @@
+import { layout } from './glyphs.ts'
+import type { Mark, Prop, Sim, Walker } from './sim.ts'
+import { DOTS_PER_WALKER, RADIUS } from './tuning.ts'
+
+const INK = '#1c1b19'
+const PAPER = '#fcd116'
+const WALL = '#74391f'
+const WALL_DARK = '#5b2a16'
+const WALL_LIGHT = '#8a4a2b'
+const BAND = '#2b1a16'
+const PLASTER = '#d9cfb4'
+
+/** Fat pen, and how far the yellow die-cut reaches beyond it. */
+const PEN = 0.165
+const HALO = 0.25
+
+/**
+ * Everything is drawn three times: a cut edge, the yellow sticker, the black ink.
+ * Because all the yellow goes down before any ink, neighbours fuse into one die-cut
+ * outline that bulges around whoever is jumping.
+ */
+const EDGE = 0
+const STICKER = 1
+const PRINT = 2
+type Pass = 0 | 1 | 2
+const PASSES: Pass[] = [EDGE, STICKER, PRINT]
+
+export type Ui = { score: number; best: number; newBest: boolean; hint: number; paused: boolean; calm: boolean; time: number }
+
+const mix = (a: number, b: number, t: number) => a + (b - a) * t
+const hash = (n: number) => {
+  const s = Math.sin(n * 127.1) * 43758.5453
+  return s - Math.floor(s)
+}
+
+type Pose = { phase: number; air: boolean; mouth: number; squash: number; flail?: boolean }
+
+export class Renderer {
+  viewW = 20
+  viewH = 13
+  private ctx: CanvasRenderingContext2D
+  private canvas: HTMLCanvasElement
+  private w = 1
+  private h = 1
+  private dpr = 1
+  private scale = 40
+  private horizon = 8
+  private safeTop = 0
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas
+    this.ctx = canvas.getContext('2d', { alpha: false })!
+    this.resize()
+  }
+
+  resize() {
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2.5)
+    this.w = this.canvas.clientWidth
+    this.h = this.canvas.clientHeight
+    this.canvas.width = Math.round(this.w * this.dpr)
+    this.canvas.height = Math.round(this.h * this.dpr)
+    this.scale = Math.max(1, Math.min(this.w / 16, this.h / 13))
+    this.viewW = this.w / this.scale
+    this.viewH = this.h / this.scale
+    this.horizon = this.viewH * (this.h > this.w ? 0.62 : 0.7)
+    this.safeTop = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-top')) || 0
+  }
+
+  draw(sim: Sim, alpha: number, ui: Ui) {
+    const c = this.ctx
+    const camX = mix(sim.pcamX, sim.camX, alpha)
+    const camY = mix(sim.pcamY, sim.camY, alpha)
+    this.wall(camX, camY)
+
+    const jolt = ui.calm ? 0 : sim.shake * sim.shake * 0.35
+    const ox = -camX + (Math.random() - 0.5) * jolt
+    const oy = this.horizon - camY + (Math.random() - 0.5) * jolt
+    const s = this.scale * this.dpr
+
+    for (const pass of PASSES) {
+      const cut = pass === EDGE ? 0.07 : 0
+      c.setTransform(s, 0, 0, s, (ox + cut) * s, (oy + cut) * s)
+      c.lineCap = 'round'
+      c.lineJoin = 'round'
+      this.scene(sim, alpha, pass, camX, camY)
+    }
+    // Those who drop out peel off in front of everything.
+    for (const pass of PASSES) for (const w of sim.fallen) this.walkerAt(w, alpha, pass)
+
+    c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0)
+    for (const pass of PASSES) this.hud(sim, ui, pass)
+  }
+
+  // ---- backdrop -----------------------------------------------------------
+
+  private wall(camX: number, camY: number) {
+    const c = this.ctx
+    const s = this.scale
+    c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0)
+    c.fillStyle = WALL
+    c.fillRect(0, 0, this.w, this.h)
+    const shift = camX * 0.35
+    c.lineCap = 'round'
+    const cell = 5
+    for (let i = Math.floor(shift / cell) - 1; i * cell < shift + this.viewW + 1; i++) {
+      const x = (i * cell - shift) * s
+      // Welded seams, like the panel in the photo.
+      if (i % 3 === 0) {
+        c.fillStyle = WALL_DARK
+        c.fillRect(x, 0, 0.13 * s, this.h)
+        c.fillStyle = WALL_LIGHT
+        c.fillRect(x + 0.13 * s, 0, 0.05 * s, this.h)
+      }
+      // A few scuffs.
+      for (let k = 0; k < 2; k++) {
+        const a = hash(i * 7 + k)
+        const y = hash(i * 13 + k * 5 + 2) * this.h * 0.86
+        c.strokeStyle = a > 0.5 ? WALL_LIGHT : WALL_DARK
+        c.lineWidth = 0.05 * s
+        c.beginPath()
+        c.moveTo(x + a * 4 * s, y)
+        c.lineTo(x + (a * 4 + 0.3 + a) * s, y + (a - 0.5) * 0.7 * s)
+        c.stroke()
+      }
+    }
+    const band = this.h * 0.915 - camY * 0.12 * s
+    c.fillStyle = PLASTER
+    c.fillRect(0, band, this.w, this.h)
+    c.fillStyle = BAND
+    c.fillRect(0, band, this.w, 0.34 * s)
+    c.fillStyle = WALL_LIGHT
+    c.fillRect(0, band - 0.07 * s, this.w, 0.07 * s)
+  }
+
+  // ---- pen ------------------------------------------------------------------
+
+  /** Stroke (and optionally fill) the current path in the right way for this pass. */
+  private pen(pass: Pass, width = PEN, fill?: 'paper' | 'ink', halo = HALO) {
+    const c = this.ctx
+    if (pass === PRINT) {
+      if (fill) {
+        c.fillStyle = fill === 'ink' ? INK : PAPER
+        c.fill()
+      }
+      c.strokeStyle = INK
+      c.lineWidth = width
+    } else {
+      c.strokeStyle = c.fillStyle = pass === EDGE ? WALL_DARK : PAPER
+      c.lineWidth = width + halo * 2
+      if (fill) c.fill()
+    }
+    c.stroke()
+  }
+
+  // ---- world ------------------------------------------------------------------
+
+  private scene(sim: Sim, alpha: number, pass: Pass, camX: number, camY: number) {
+    const c = this.ctx
+    const x0 = camX - 2
+    const x1 = camX + this.viewW + 2
+
+    if (pass !== PRINT) {
+      c.strokeStyle = pass === EDGE ? WALL_DARK : PAPER
+      c.lineWidth = 0.95
+      for (const g of sim.grounds) {
+        const n = g.pts.length - 1
+        if (g.pts[n].x < x0 || g.pts[0].x > x1) continue
+        c.beginPath()
+        g.pts.forEach((p, i) => {
+          // Pull the round ends in, so the tape stops where the footing stops.
+          const inset = i === 0 && g.capStart ? 0.36 : i === n && g.capEnd ? -0.36 : 0
+          c.lineTo(p.x + inset, p.y + 0.3)
+        })
+        c.stroke()
+      }
+    }
+
+    for (const p of sim.props) if (p.right > x0 - 4 && p.px - p.w < x1 + 4) this.prop(p, alpha, pass, camY)
+    for (const m of sim.marks) if (m.x > x0 && m.x < x1) this.mark(m, pass)
+
+    for (const d of sim.dots) {
+      if (d.x < x0 || d.x > x1) continue
+      c.beginPath()
+      c.arc(d.x, d.y, 0.055, 0, 7)
+      this.pen(pass, 0.16, 'ink', 0.15)
+    }
+
+    for (const s of sim.strays) {
+      if (s.x > x1) continue
+      const hop = Math.max(0, Math.sin(sim.time * 7))
+      c.save()
+      c.translate(s.x, s.y - RADIUS - hop * 0.45)
+      c.scale(-1, 1)
+      this.walker(pass, { phase: Math.PI / 2, air: hop > 0, mouth: 0.25 + hop * 0.35, squash: 0 })
+      c.restore()
+    }
+
+    // Tail first, so the leader ends up on top when the queue gets tight.
+    for (let i = sim.walkers.length - 1; i >= 0; i--) this.walkerAt(sim.walkers[i], alpha, pass)
+
+    for (const p of sim.puffs) {
+      const k = p.t / 0.4
+      const r = (p.big ? 0.9 : 0.7) + k * (p.big ? 1.1 : 0.7)
+      c.beginPath()
+      for (let i = 0; i < 7; i++) {
+        const a = (i / 7) * Math.PI * 2 - 1.57
+        c.moveTo(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r)
+        c.lineTo(p.x + Math.cos(a) * (r + 0.4 * (1 - k)), p.y + Math.sin(a) * (r + 0.4 * (1 - k)))
+      }
+      this.pen(pass, PEN * (1.1 - k), undefined, HALO * (1 - k))
+    }
+  }
+
+  private prop(p: Prop, alpha: number, pass: Pass, camY: number) {
+    const c = this.ctx
+    const q = p.body.getPosition()
+    const x = mix(p.px, q.x, alpha)
+    const y = mix(p.py, q.y, alpha)
+    const a = mix(p.pa, p.body.getAngle(), alpha)
+
+    if (p.kind === 'platform') {
+      if (pass === PRINT) return
+      c.beginPath()
+      c.moveTo(x - p.w / 2 + 0.36, y + 0.3)
+      c.lineTo(x + p.w / 2 - 0.36, y + 0.3)
+      c.strokeStyle = pass === EDGE ? WALL_DARK : PAPER
+      c.lineWidth = 0.95
+      c.stroke()
+      return
+    }
+    if (p.kind === 'spikes') {
+      const n = Math.round(p.w / 0.85)
+      c.beginPath()
+      c.moveTo(x + 0.08, y - 0.08)
+      for (let i = 0; i < n; i++) {
+        c.lineTo(x + (i + 0.5) * 0.85, y - p.h + 0.08)
+        c.lineTo(x + (i + 1) * 0.85 - (i === n - 1 ? 0.08 : 0), y - 0.08)
+      }
+      c.closePath()
+      this.pen(pass, PEN, 'ink')
+      return
+    }
+
+    if (p.kind === 'wrecker' && p.pivot) {
+      c.beginPath()
+      c.moveTo(p.pivot.x, p.pivot.y)
+      c.lineTo(x, y)
+      this.pen(pass, 0.1, undefined, 0.14)
+      c.beginPath()
+      c.arc(p.pivot.x, p.pivot.y, 0.12, 0, 7)
+      this.pen(pass, PEN, 'ink')
+    }
+    // Balls that have not dropped yet hang on a string from above.
+    if (p.kind === 'ball' && p.wakeAt !== undefined && y < camY - 7) {
+      c.beginPath()
+      c.moveTo(x, y)
+      c.lineTo(x, camY - this.horizon - 2)
+      this.pen(pass, 0.09, undefined, 0.12)
+    }
+    if (p.kind === 'plank' && p.pivot) {
+      c.beginPath()
+      c.moveTo(p.pivot.x, p.pivot.y + 0.35)
+      c.lineTo(p.pivot.x - 0.7, p.pivot.y + 1.5)
+      c.lineTo(p.pivot.x + 0.7, p.pivot.y + 1.5)
+      c.closePath()
+      this.pen(pass, PEN, 'paper')
+    }
+
+    c.save()
+    c.translate(x, y)
+    if (p.touched !== undefined && p.touched < 0.7) c.translate(Math.sin(p.touched * 70) * 0.05, 0)
+    c.rotate(a)
+    const w = p.w / 2 - PEN / 2
+    const h = p.h / 2 - PEN / 2
+    c.beginPath()
+    switch (p.kind) {
+      case 'ball':
+        c.arc(0, 0, w, 0, 7)
+        this.pen(pass, PEN, 'paper')
+        c.beginPath()
+        c.arc(0, 0, w * 0.5, -0.9, 0.7)
+        this.pen(pass)
+        break
+      case 'wrecker':
+        c.arc(0, 0, w, 0, 7)
+        this.pen(pass, PEN, 'ink')
+        break
+      case 'plank': {
+        const long = Math.max(w, h) - 0.06
+        if (w > h) {
+          c.moveTo(-long, 0)
+          c.lineTo(long, 0)
+        } else {
+          c.moveTo(0, -long)
+          c.lineTo(0, long)
+        }
+        this.pen(pass, 0.22)
+        break
+      }
+      case 'spinner': {
+        const l = p.w / 2 - 0.17
+        c.moveTo(-l, 0)
+        c.lineTo(l, 0)
+        c.moveTo(0, -l)
+        c.lineTo(0, l)
+        this.pen(pass, 0.34)
+        if (pass === PRINT) {
+          c.strokeStyle = PAPER
+          c.lineWidth = 0.08
+          c.stroke()
+        }
+        break
+      }
+      case 'tile':
+        c.rect(-w, -h, w * 2, h * 2)
+        this.pen(pass, PEN, 'paper')
+        c.beginPath()
+        c.moveTo(-0.2, -h)
+        c.lineTo(0.08, -0.02)
+        c.lineTo(-0.1, 0.04)
+        c.lineTo(0.16, h)
+        this.pen(pass, 0.09)
+        break
+      default:
+        c.rect(-w, -h, w * 2, h * 2)
+        this.pen(pass, PEN, 'paper')
+        if (p.w > 0.6) {
+          c.beginPath()
+          c.moveTo(-w, -h)
+          c.lineTo(w, h)
+          this.pen(pass, 0.11)
+        }
+    }
+    c.restore()
+  }
+
+  /** Left, middle and right stroke, traced from the sticker. */
+  private mark(m: Mark, pass: Pass) {
+    const c = this.ctx
+    const size = m.pad ? 1.55 : 0.9
+    c.save()
+    c.translate(m.x + 0.1, m.y - 0.02)
+    c.scale(size * (1 + m.pulse * 0.12), size * (1 - m.pulse * 0.35))
+    c.beginPath()
+    c.moveTo(-0.42, -0.5)
+    c.quadraticCurveTo(-0.24, -0.34, -0.22, 0)
+    c.moveTo(0.05, -0.5)
+    c.lineTo(-0.02, 0)
+    c.moveTo(0.46, -0.52)
+    c.quadraticCurveTo(0.24, -0.36, 0.2, 0)
+    this.pen(pass, PEN / (m.pad ? 1.3 : 0.9))
+    c.restore()
+  }
+
+  // ---- the little ones -----------------------------------------------------------
+
+  private walkerAt(w: Walker, alpha: number, pass: Pass) {
+    const c = this.ctx
+    const q = w.body.getPosition()
+    const v = w.body.getLinearVelocity()
+    c.save()
+    c.translate(mix(w.px, q.x, alpha), mix(w.py, q.y, alpha))
+    c.rotate(w.alive ? (w.grounded ? 0 : Math.max(-0.3, Math.min(0.35, v.y * 0.018))) : mix(w.pa, w.body.getAngle(), alpha))
+    const chewing = 0.3 + 0.13 * Math.sin(w.phase * 2)
+    const mouth = w.alive ? (w.chomp > 0 ? 0.05 + 0.6 * Math.abs(Math.cos(w.chomp * 6)) : w.grounded ? chewing : 0.5) : 0.75
+    this.walker(pass, { phase: w.alive ? w.phase : w.deadFor * 34, air: !w.grounded && w.alive, mouth, squash: w.squash, flail: !w.alive })
+    c.restore()
+  }
+
+  /** Origin is the body centre; the soles are at +RADIUS. */
+  private walker(pass: Pass, o: Pose) {
+    const c = this.ctx
+    if (o.squash) {
+      c.translate(0, RADIUS)
+      c.scale(1 + o.squash * 0.2, 1 - o.squash * 0.2)
+      c.translate(0, -RADIUS)
+    }
+    const bob = o.air ? 0 : Math.abs(Math.cos(o.phase)) * 0.045
+    c.translate(0, -bob)
+
+    const r = 0.39
+    const head = -0.3
+    const face = () => {
+      c.beginPath()
+      c.arc(0, head, r, -o.mouth, o.mouth * 1.1, true)
+      c.lineTo(-0.1, head + 0.04)
+      c.closePath()
+    }
+    if (pass === PRINT) {
+      // Hairline of paper keeps heads readable when the crowd bunches up.
+      face()
+      c.strokeStyle = PAPER
+      c.lineWidth = PEN + 0.1
+      c.stroke()
+    }
+
+    c.beginPath()
+    for (const side of [0, Math.PI]) {
+      const s = o.air ? (side ? -1 : 1) : Math.sin(o.phase + side)
+      const lift = o.air ? 0 : Math.max(0, Math.cos(o.phase + side)) * 0.15
+      const heelX = s > 0 ? 0.27 * s : 0.36 * s
+      const heelY = 0.42 - lift - Math.max(0, -s) * 0.11 + bob
+      const toe = s > 0 ? -0.42 * s : -0.6 * s
+      c.moveTo(0.17 * s, 0.08)
+      c.lineTo(heelX, heelY)
+      c.lineTo(heelX + Math.cos(toe) * 0.18, heelY + Math.sin(toe) * 0.18)
+    }
+    this.pen(pass)
+
+    face()
+    this.pen(pass, PEN, 'paper')
+  }
+
+  // ---- lettering --------------------------------------------------------------------
+
+  /** Returns the width in px. In `cast` mode every E is played by a walker. */
+  private text(pass: Pass, str: string, x: number, y: number, size: number, align: 0 | 0.5 | 1 = 0.5, cast = -1) {
+    const c = this.ctx
+    const k = size / 6
+    const wide = (ch: string) => (cast >= 0 && ch === 'E' ? 4.6 : undefined)
+    const width = layout(str, wide)
+    c.save()
+    c.translate(x - width * k * align, y)
+    if (pass === EDGE) c.translate(2, 2)
+    c.scale(k, k)
+    c.lineCap = 'round'
+    c.lineJoin = 'round'
+    layout(str, wide, (_ch, gx, path) => {
+      c.save()
+      if (path) {
+        c.translate(gx, 0)
+        c.strokeStyle = pass === PRINT ? INK : pass === EDGE ? WALL_DARK : PAPER
+        c.lineWidth = pass === PRINT ? 1.12 : 3.9
+        c.stroke(path)
+      } else {
+        const hop = Math.max(0, Math.sin(cast * 3 + gx)) * 0.9
+        c.translate(gx + 2.3, 6.55 - RADIUS * 6 - hop)
+        c.scale(6, 6)
+        this.walker(pass, { phase: cast * 11 + gx, air: hop > 0, mouth: 0.32, squash: 0 })
+      }
+      c.restore()
+    })
+    c.restore()
+    return width * k
+  }
+
+  /** Largest size that keeps the text inside the screen. */
+  private fit(str: string, max: number, room = 0.86, cast = false) {
+    const units = layout(str, (ch) => (cast && ch === 'E' ? 4.6 : undefined)) + 4
+    return Math.min(max, ((this.w * room) / units) * 6)
+  }
+
+  private hud(sim: Sim, ui: Ui, pass: Pass) {
+    const mid = this.w / 2
+    const unit = Math.min(this.w, this.h)
+    const top = this.safeTop + 22
+
+    if (sim.phase === 'title') {
+      const tall = this.h > this.w
+      const size = Math.min(this.fit('SINGLE', this.h * (tall ? 0.12 : 0.17), 0.8, true), 150)
+      const y = tall ? this.h * 0.17 : this.h * 0.09
+      if (tall) {
+        this.text(pass, 'SINGLE', mid, y, size, 0.5, ui.time)
+        this.text(pass, 'FILE', mid, y + size * 1.62, size, 0.5, ui.time)
+      } else {
+        this.text(pass, 'SINGLE FILE', mid, y, this.fit('SINGLE FILE', this.h * 0.17, 0.8, true), 0.5, ui.time)
+      }
+      const small = this.fit('TAP TO HOP', unit * 0.045, 0.8)
+      if (tall) {
+        this.text(pass, 'TAP TO HOP', mid, y + size * 3.6, small)
+        this.text(pass, 'HOLD TO LEAP', mid, y + size * 3.6 + small * 2.1, small)
+      } else {
+        // Wide screens: keep clear of the hoppers, write below the tape.
+        this.text(pass, 'TAP TO HOP   HOLD TO LEAP', mid, (this.horizon + 1.35) * this.scale, small)
+      }
+      return
+    }
+
+    if (sim.phase === 'over') {
+      const t = Math.min(1, Math.max(0, sim.overFor - 0.15) * 4)
+      if (t === 0) return
+      const size = this.fit(String(ui.score), Math.min(this.h * 0.17, this.w * 0.24)) * (0.7 + 0.3 * t)
+      const y = this.h * 0.22
+      const small = this.fit('TAP TO MARCH', unit * 0.05, 0.8)
+      this.text(pass, ui.newBest ? 'NEW BEST' : 'STEPS', mid, y - size * 0.33 - small * 1.7, small)
+      this.text(pass, String(ui.score), mid, y, size)
+      if (!ui.newBest) this.text(pass, `BEST ${ui.best}`, mid, y + size * 1.33 + small * 0.7, small)
+      if (sim.overFor > 0.9) this.text(pass, 'TAP TO MARCH', mid, y + size * 1.33 + small * (ui.newBest ? 0.7 : 2.9), small)
+      return
+    }
+
+    const c = this.ctx
+    const size = Math.max(24, unit * 0.062)
+    this.text(pass, String(ui.score), mid, top, size)
+
+    // Crowd counter, with a pip for every dot on the way to the next recruit.
+    const small = size * 0.72
+    const icon = small * 1.15
+    c.save()
+    c.translate(16 + icon * 0.6, top + small * 0.56)
+    if (pass === EDGE) c.translate(2, 2)
+    c.scale(icon, icon)
+    this.walker(pass, { phase: 1.57, air: true, mouth: 0.32, squash: 0 })
+    c.restore()
+    this.text(pass, String(sim.walkers.length), 16 + icon * 1.55, top, small, 0)
+    for (let i = 0; i < DOTS_PER_WALKER; i++) {
+      const r = small * 0.14
+      c.beginPath()
+      c.arc(18 + i * r * 3.4 + (pass === EDGE ? 2 : 0), top + small * 1.95 + (pass === EDGE ? 2 : 0), r * 0.7, 0, 7)
+      this.pen(pass, r * 0.7, i < sim.bank ? 'ink' : 'paper', r * 1.7)
+    }
+
+    if (ui.paused) {
+      const big = this.fit('PAUSED', this.h * 0.12)
+      this.text(pass, 'PAUSED', mid, this.h * 0.28, big)
+      this.text(pass, 'TAP', mid, this.h * 0.28 + big * 1.6, big * 0.4)
+    } else if (ui.hint > 0) {
+      const line = ui.hint === 1 ? 'TAP TO HOP' : 'HOLD TO LEAP'
+      this.text(pass, line, mid, this.h * 0.25, this.fit(line, unit * 0.055, 0.8))
+    }
+  }
+}
