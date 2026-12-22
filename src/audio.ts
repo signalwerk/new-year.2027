@@ -194,6 +194,10 @@ export class Band {
       case 'ding':
         for (const [f, v] of [[1319, 0.3], [1976, 0.16], [3520, 0.07]]) this.tone('sine', f, f, t, 0.9, v)
         break
+      case 'snap':
+        this.tone('square', 900, 200, t, 0.06, 0.2)
+        this.hiss(4200, t, 0.05, 0.45)
+        break
       case 'pop':
         this.tone('sine', 500, 1500, t, 0.05, 0.3)
         break

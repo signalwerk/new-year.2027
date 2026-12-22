@@ -31,11 +31,11 @@ export class Level {
 
   begin() {
     this.started = true
-    this.script = ['pit', 'grunts', 'bubbles', 'divider', 'bomb', 'catapult', 'birds', 'tower', 'gates', 'airstrike', 'mirror', 'hoop']
+    this.script = ['pit', 'grunts', 'bubbles', 'divider', 'roller', 'catapult', 'traps', 'tower', 'snapper', 'gates', 'bomb', 'mirror', 'charge', 'hoop']
   }
 
   fill() {
-    const until = this.sim.camX + this.sim.viewW + (this.started ? 16 : 4)
+    const until = this.sim.right + (this.started ? 16 : 4)
     while (this.x < until) {
       if (!this.started) this.flat(4)
       else if (this.x < this.sim.lead + 9) this.flat(this.sim.lead + 9 - this.x)
@@ -79,7 +79,7 @@ export class Level {
       const pool = SCENES.filter((s) => s.from <= this.d && !this.recent.includes(s.name))
       // A small crowd meets more friends, a big one more trouble.
       const crowd = this.sim.walkers.length
-      const lean = { gain: crowd < 6 ? 2.6 : crowd > 24 ? 0.25 : crowd > 16 ? 0.5 : 1, risk: crowd < 6 ? 0.6 : crowd > 16 ? 2.4 : 1 }
+      const lean = { gain: crowd < 6 ? 2.6 : crowd > 24 ? 0.25 : crowd > 16 ? 0.5 : 1, risk: crowd < 6 ? 0.85 : crowd > 16 ? 2.4 : 1 }
       const weigh = (s: Scene) => s.weight * (s.mood ? lean[s.mood] : 1)
       let pick = this.r(0, pool.reduce((sum, s) => sum + weigh(s), 0))
       scene = pool.find((s) => (pick -= weigh(s)) <= 0) ?? pool[0]
@@ -188,7 +188,16 @@ export class Level {
   }
   /** A black one that reaches x just as the crowd does. */
   grunt(x: number, y: number, speed: number, spiky = false) {
-    return this.sim.addGrunt(x + (speed * 10.6) / this.p, y, speed, spiky)
+    return this.sim.addGrunt(x + this.lag(speed), y, speed, spiky)
+  }
+  /** How far something moves between coming into view and meeting the crowd. */
+  private lag(speed: number) {
+    return (speed * (this.sim.ahead + 1)) / (this.p + speed)
+  }
+  /** Meets the front-runner at x. The hop has to come early, so that the tail gets over it too. */
+  roller(x: number, y: number, speed: number, r = 0.7) {
+    this.cue(x - this.p * 0.56)
+    return this.sim.addRoller(x + this.lag(speed), y, speed, r)
   }
   /** Road that a bomb can blow holes into, over a pit. */
   slabs(n: number, w = 1.5) {
@@ -204,6 +213,84 @@ export class Level {
 const LOOSE = new Set(['box', 'ball', 'bomb', 'cage'])
 
 const SCENES: Scene[] = [
+  {
+    // Black and heavy. The front-runner gets over it easily, the question is who else does.
+    name: 'roller', from: 0, weight: 3, mood: 'risk',
+    build(l) {
+      const n = l.n(1, 1 + Math.round(l.d * 2))
+      l.flat(l.p * 0.7)
+      for (let i = 0; i < n; i++) {
+        l.roller(l.x, l.y, 3.4 + 2.2 * l.d, 0.7 + 0.15 * l.d)
+        l.flat(l.p * (1.7 - 0.2 * l.d))
+      }
+    },
+  },
+  {
+    // The same on two roads at once.
+    name: 'rush', from: 0.3, weight: 2.4, mood: 'risk',
+    build(l) {
+      l.flat(2)
+      const o = { up: 2.6, down: 2.6, ramp: 5 }
+      const x0 = l.x
+      const n = l.n(2, 3)
+      const beat = l.p * 1.5
+      const first = x0 + o.ramp + l.p * 1.1
+      for (let i = 0; i < n; i++) {
+        const x = first + i * beat
+        const a: Lane = l.r(0, 1) < 0.5 ? 0 : 1
+        l.roller(x, l.y + (a ? -o.up : o.down), 2.8 + 1.8 * l.d, 0.65).lane = a
+        const b: Lane = a ? 0 : 1
+        if (l.r(0, 1) < 0.5) l.sim.addTrap(x - l.p * 0.3, l.y + (b ? -o.up : o.down), l.d > 0.6 ? 4 : 3).lane = b
+        else l.bubble(x - l.p * 0.16, l.y + (b ? -o.up : o.down))
+      }
+      l.divide(first - x0 + (n - 1) * beat + l.p * 0.7 + o.ramp, o, { 0: [], 1: [] })
+      l.wide(x0, 0.9)
+      l.flat(1)
+    },
+  },
+  {
+    // Black ones at a run.
+    name: 'charge', from: 0, weight: 2.6, mood: 'risk',
+    build(l) {
+      l.flat(l.p * 0.7)
+      const n = l.n(2, 3)
+      const speed = 2.2 + 1.4 * l.d
+      l.cue(l.x + (n - 1) * 0.6 - l.p * 0.55)
+      for (let i = 0; i < n; i++) l.grunt(l.x + i * 1.2, l.y, speed, l.r(0, 1) < 0.3 + 0.4 * l.d)
+      l.flat(l.p * 1.1)
+    },
+  },
+  {
+    // Tips in the road. The first ones across set them off for everybody behind.
+    name: 'traps', from: 0, weight: 3, mood: 'risk',
+    build(l) {
+      const n = l.n(2, 3 + Math.round(l.d * 2))
+      l.flat(l.p * 0.5)
+      for (let i = 0; i < n; i++) {
+        const w = Math.round((l.p * (0.32 + 0.16 * l.d)) / 0.85)
+        l.hop(l.over(l.x, w * 0.85), l.y)
+        l.sim.addTrap(l.x, l.y, w)
+        l.flat(l.p * (1.3 - 0.2 * l.d))
+      }
+    },
+  },
+  {
+    // Something lives in the pit. Cross it at the very top of the hop.
+    name: 'snapper', from: 0, weight: 3, mood: 'risk',
+    build(l) {
+      const n = l.n(1, 2 + Math.round(l.d))
+      l.flat(1)
+      for (let i = 0; i < n; i++) {
+        const w = l.p * (0.36 + 0.08 * l.d)
+        const x = l.x + w / 2
+        l.hop(x - (l.p * l.air()) / 2, l.y)
+        if (l.d > 0.45) for (const side of [-1, 1]) l.sim.addSnapper(x + side * 0.75, l.y)
+        else l.sim.addSnapper(x, l.y)
+        l.gap(w)
+        l.flat(l.p * (0.95 - 0.15 * l.d))
+      }
+    },
+  },
   {
     // Every other walker goes up, the rest go down, and one button hops both.
     // Beats: the same on both roads, only on one, a little apart, or teeth that forbid hopping at all.
@@ -223,7 +310,8 @@ const SCENES: Scene[] = [
         const w = pick < 0.36 ? span * l.r(0.75, 1) : (l.d > 0.35 ? l.n(2, 3) : l.n(1, 2)) * 0.85
         const at = late ? x + span - w : x
         if (pick < 0.36) holes[lane].push([at - x0, at - x0 + w])
-        else if (pick < 0.75) l.sim.addSpikes(at, roads[lane], Math.round(w / 0.85), 0.85, 1).lane = lane
+        else if (pick < 0.58) l.sim.addSpikes(at, roads[lane], Math.round(w / 0.85), 0.85, 1).lane = lane
+        else if (pick < 0.78) l.sim.addTrap(at, roads[lane], Math.round(w / 0.85)).lane = lane
         else for (let k = 0; k < 2; k++) l.grunt(x + 0.4 + k * 1.2, roads[lane], 0.3).lane = lane
       }
       let hushed = false
@@ -266,7 +354,7 @@ const SCENES: Scene[] = [
       const shelf = high - 3.7
       const fly = l.air(3.7, T.FLING)
       const trouble = (take: number) => {
-        const w = l.d > 0.2 ? 3 : 2
+        const w = l.d > 0.5 ? 4 : l.d > 0.2 ? 3 : 2
         l.sim.addSpikes(take + l.p * 0.4 - w * 0.42, low, w, 0.85, 1).lane = 0
       }
 
@@ -705,6 +793,9 @@ const SCENES: Scene[] = [
         if (pick < 0.25) {
           l.grunt(l.x + 0.7, l.y, 0.2, l.r(0, 1) < 0.5)
           l.flat(l.p * (1.2 - 0.17 * l.d))
+        } else if (pick < 0.45) {
+          l.sim.addTrap(l.x, l.y, l.n(2, 3))
+          l.flat(l.p * (1.2 - 0.17 * l.d))
         } else if (pick < 0.65) {
           l.sim.addSpikes(l.x, l.y, l.d > 0.5 ? l.n(2, 3) : l.n(1, 2), 0.85, 1)
           l.arc(l.over(l.x, 1.7), l.y, 2)
@@ -806,7 +897,7 @@ const SCENES: Scene[] = [
         }
       }
       // And the valley between them is no place to roll through.
-      const n = l.d > 0.4 ? 2 : 1
+      const n = l.d > 0.4 ? 3 : 2
       l.sim.addSpikes(x0 + len / 2 - n * 0.42, y0 + 0.05, n, 0.85, 1)
       l.hop(x0 + len / 2 - Math.max(1.9, l.p * 0.3), y0 - 0.2)
     },

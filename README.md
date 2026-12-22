@@ -17,6 +17,9 @@ behind hops when they reach them. There is one hop, always the same height: timi
 - In the mirror half the crowd falls up and marches along the ceiling, hopping on the same tap.
 - Black ones trade one for one. Land on them, or topple a toy onto them. The spiky ones can't be
   landed on. Birds fly at hopping height.
+- The further back in the line, the less exactly a hop is copied, and a big crowd is a longer line. Hop with room to spare.
+- Rollers and charging black ones move through the whole line: hop early, or the tail pays. Traps are set off by the
+  first ones for everybody behind. The snapper in the pit grabs whoever crosses it too low.
 - Ten dots make a new walker. Strays, friends in bubbles and oncoming processions join when touched.
 - Hop through a hoop and you split in two. Knock a cage three times to free who is inside.
 - Bombs light on the first touch and take the road with them. Saws show their reach. When the giant comes, don't dawdle.

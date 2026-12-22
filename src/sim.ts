@@ -49,7 +49,7 @@ export type Walker = Tracked & {
   deadFor: number
 }
 
-export type PropKind = 'box' | 'ball' | 'wrecker' | 'spikes' | 'tile' | 'plank' | 'spinner' | 'platform' | 'cage' | 'bomb' | 'saw' | 'slab' | 'teeth' | 'grunt' | 'bird' | 'catapult' | 'bell' | 'gate'
+export type PropKind = 'box' | 'ball' | 'wrecker' | 'spikes' | 'tile' | 'plank' | 'spinner' | 'platform' | 'cage' | 'bomb' | 'saw' | 'slab' | 'teeth' | 'grunt' | 'bird' | 'catapult' | 'bell' | 'gate' | 'roller' | 'trap' | 'snapper'
 export type Prop = Tracked & {
   kind: PropKind
   w: number
@@ -85,6 +85,12 @@ export type Prop = Tracked & {
   rooted?: boolean
   /** Catapults and bells: 1 right after they were used, fading. */
   snap?: number
+  /** Rollers: how fast they come. */
+  speed?: number
+  /** Traps: seconds since somebody stepped on them. Up after TRAP_DELAY. */
+  sprung?: number
+  /** Snappers: where the road is, and where in its leap it is. */
+  leap?: { y: number; phase: number; full: boolean }
   /** Bells: the gate they open. */
   gate?: Prop
 }
@@ -106,6 +112,7 @@ export type SimEvent =
   | { type: 'fling' }
   | { type: 'ding' }
   | { type: 'pop' }
+  | { type: 'snap' }
   | { type: 'pad' }
   | { type: 'land' }
   | { type: 'dot'; bank: number }
@@ -122,6 +129,14 @@ export type SimEvent =
   | { type: 'over' }
 
 export type Phase = 'title' | 'play' | 'over'
+
+/** The first few get across a trap before it springs. */
+export const TRAP_DELAY = 0.22
+/** The same walker is always equally wrong about the same hop. -1 to 1. */
+const whim = (a: number, b: number) => {
+  const s = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453
+  return (s - Math.floor(s)) * 2 - 1
+}
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 
@@ -169,6 +184,9 @@ export class Sim {
 
   viewW = 20
   lead = 9
+  /** Lead without the extra road a long queue takes up. */
+  private near = 9
+  private grow = 0
 
   private groundBody: Body
   private buffer = 0
@@ -200,11 +218,30 @@ export class Sim {
   /** The visible width decides how much of the queue and of the road ahead fits. */
   setView(w: number) {
     this.viewW = w
-    this.lead = clamp(w * 0.47, 8.2, 11)
+    this.near = clamp(w * 0.47, 8.2, 11)
+    this.lead = this.near + this.grow
   }
 
   get distance() {
-    return this.camX - this.startX
+    return this.camX + this.grow - this.startX
+  }
+
+  /** Right edge of the normal view. What moves by itself starts moving when it gets here. */
+  get right() {
+    return this.camX + this.viewW + this.grow
+  }
+  /** Road between the front-runner and that edge. */
+  get ahead() {
+    return this.viewW - this.near
+  }
+
+  /** A long queue needs more road: the camera falls back, the front keeps its pace. */
+  private stretch(dt: number) {
+    const goal = this.phase === 'over' ? this.grow : clamp((this.walkers.length - T.START_CROWD) * 0.24, 0, T.STRETCH)
+    const step = clamp(goal - this.grow, -1.2 * dt, 1.2 * dt)
+    this.grow += step
+    this.lead = this.near + this.grow
+    this.camX -= step
   }
 
   /** The queue bunches up to fit the screen, and to stay ahead of the giant. */
@@ -342,6 +379,32 @@ export class Sim {
     body.createFixture({ shape: new Circle(0.42), isSensor: true, filterCategoryBits: DEADLY, filterMaskBits: WALKER })
     const p = this.track('bird', body, 1.4, 1)
     p.foe = { speed }
+    return p
+  }
+
+  /** Rolls towards the crowd and through it. The longer the queue, the earlier the hop has to be. */
+  addRoller(x: number, y: number, speed: number, r: number) {
+    const body = this.world.createBody({ type: 'dynamic', position: new Vec2(x, y - r), fixedRotation: true })
+    body.createFixture({ shape: new Circle(r), density: 1, friction: 0, filterCategoryBits: DEADLY, filterMaskBits: GROUND })
+    body.createFixture({ shape: new Circle(r - 0.1), density: 0, isSensor: true, filterCategoryBits: DEADLY, filterMaskBits: WALKER })
+    const p = this.track('roller', body, r * 2, r * 2)
+    p.speed = speed
+    return p
+  }
+
+  /** Spikes that lie in wait: whoever steps on them sets them off for those behind. */
+  addTrap(x: number, y: number, n: number) {
+    const p = this.track('trap', this.world.createBody({ position: new Vec2(x, y) }), n * 0.85, 1)
+    p.right = x + p.w
+    return p
+  }
+
+  /** Lives in a pit and leaps for whoever crosses too low, one at a time. */
+  addSnapper(x: number, y: number) {
+    const body = this.world.createBody({ type: 'kinematic', position: new Vec2(x, y + 2) })
+    body.createFixture({ shape: new Circle(0.48), isSensor: true, filterCategoryBits: DEADLY, filterMaskBits: WALKER })
+    const p = this.track('snapper', body, 1.2, 1.2)
+    p.leap = { y, phase: this.rnd() * 6, full: false }
     return p
   }
 
@@ -527,11 +590,16 @@ export class Sim {
           if (prop.spent || (prop.hits ?? 0) >= 3) return
           prop.hits = (prop.hits ?? 0) + 1
           this.doomed.add(hit.w)
+        } else if (prop.leap) {
+          if (prop.leap.full) return
+          prop.leap.full = true
+          this.eaten.add(hit.w)
+          this.doomed.add(hit.w)
         } else this.doomed.add(hit.w)
         return
       }
       if (prop.kind === 'tile' && prop.touched === undefined) {
-        prop.touched = 0
+        prop.touched = 0.15
         this.emit({ type: 'crack' })
       } else if (prop.kind === 'bomb') {
         if (prop.fuse === undefined) {
@@ -708,7 +776,8 @@ export class Sim {
     // Followers hop where their front-runner did.
     if (w.grounded || (w.air < T.COYOTE && w.jumpT < 0)) {
       for (const m of this.marks) {
-        if (pos.x < m.x || pos.x > m.x + (m.pad ? 1.4 : 0.9)) continue
+        const off = m.pad ? 0 : whim(w.id, m.id) * T.SLOPPY * Math.min(1, i / T.SLOPPY_FROM) * this.pace
+        if (pos.x < m.x + off || pos.x > m.x + off + (m.pad ? 1.4 : 0.9)) continue
         if (m.pad ? w.usedPad !== m : m.lane === w.lane && m.id > w.used[m.lane]) {
           this.jump(w, m)
           if (m.pad) this.emit({ type: 'pad' })
@@ -873,6 +942,7 @@ export class Sim {
       this.pace = this.phase === 'title' ? 5 : Math.min(T.paceAt(this.distance), this.pace + dt * 2)
     }
     this.camX += this.pace * dt
+    this.stretch(dt)
     // Look up a little when the front is on a high platform.
     const front = this.leader
     if (front?.grounded) this.lift = front.split ? 0 : Math.max(0, this.level.baseline(front.body.getPosition().x) - front.body.getPosition().y - 2.6) * 0.6
@@ -880,7 +950,8 @@ export class Sim {
     if (this.phase === 'play') this.steps += this.pace * dt * this.walkers.length
 
     const wide = this.wides.reduce((z, q) => (this.camX + this.lead > q.from - 7 && this.camX + this.lead < q.to ? Math.min(z, q.zoom) : z), 1)
-    this.zoom += (wide - this.zoom) * (1 - Math.exp(-dt * 2.4))
+    const goal = Math.min(wide, this.viewW / (this.viewW + this.grow))
+    this.zoom += (goal - this.zoom) * (1 - Math.exp(-dt * 2.4))
 
     if (this.phase === 'title') this.attract(dt)
     this.chase(dt)
@@ -1031,8 +1102,27 @@ export class Sim {
     }
   }
 
+  private spring(p: Prop, dt: number) {
+    const at = p.body.getPosition()
+    if (p.sprung !== undefined) {
+      const before = p.sprung
+      p.sprung += dt
+      if (before < TRAP_DELAY && p.sprung >= TRAP_DELAY) this.emit({ type: 'snap' })
+    }
+    const up = p.sprung !== undefined && p.sprung >= TRAP_DELAY
+    for (const w of this.walkers) {
+      if (p.lane !== undefined && p.lane !== w.lane) continue
+      const q = w.body.getPosition()
+      if (q.x < at.x - 0.2 || q.x > at.x + p.w + 0.2 || q.y > at.y) continue
+      if (up ? q.y + T.RADIUS > at.y - 0.75 : w.grounded && q.y + T.RADIUS > at.y - 0.2) {
+        if (up) this.doomed.add(w)
+        else p.sprung ??= 0
+      }
+    }
+  }
+
   private updateProps(dt: number) {
-    for (const s of this.strays) if (s.vx && s.x < this.camX + this.viewW + 1) s.x += s.vx * dt
+    for (const s of this.strays) if (s.vx && s.x < this.right + 1) s.x += s.vx * dt
     for (const p of this.props) {
       if (p.bridge) this.sway(p, dt)
       if (p.snap) p.snap *= Math.exp(-dt * 6)
@@ -1046,13 +1136,25 @@ export class Sim {
       }
       if (p.foe) {
         const q = p.body.getPosition()
-        if (q.x < this.camX + this.viewW + 1) {
+        if (q.x < this.right + 1) {
           if (p.kind === 'grunt') {
             p.body.setAwake(true)
             p.body.setLinearVelocity(new Vec2(-p.foe.speed, p.body.getLinearVelocity().y))
           } else p.body.setLinearVelocity(p.foe.full ? new Vec2(-1, -7) : new Vec2(-p.foe.speed, Math.sin(this.time * 6 + p.right) * 0.8))
         }
       }
+      if (p.speed && p.body.getPosition().x < this.right + 1) {
+        p.body.setAwake(true)
+        p.body.setLinearVelocity(new Vec2(-p.speed, p.body.getLinearVelocity().y))
+      }
+      if (p.leap) {
+        const k = Math.sin(this.time * 5.2 + p.leap.phase)
+        // Back below the road it has swallowed, and is hungry again.
+        if (k < -0.6) p.leap.full = false
+        const at = p.leap.y + 1.5 - Math.max(-0.4, p.leap.full ? -0.4 : k) * 2.9
+        p.body.setLinearVelocity(new Vec2(0, clamp((at - p.body.getPosition().y) / dt, -16, 16)))
+      }
+      if (p.kind === 'trap') this.spring(p, dt)
       if (p.wakeAt !== undefined && this.camX + this.lead > p.wakeAt) {
         p.wakeAt = undefined
         p.body.setDynamic()
@@ -1064,6 +1166,9 @@ export class Sim {
         if (before < 0.7 && p.touched >= 0.7) {
           p.body.setDynamic()
           p.body.setAngularVelocity((this.rnd() - 0.5) * 3)
+          p.body.setLinearVelocity(new Vec2(0, 5))
+          // Touching nothing any more, or the pieces would wedge each other in place.
+          p.body.getFixtureList()?.setFilterData({ groupIndex: 0, categoryBits: TOY, maskBits: 0 })
         }
       }
       if (p.lockAngle !== undefined && p.body.getAngle() >= p.lockAngle - 0.02) {

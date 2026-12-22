@@ -1,5 +1,6 @@
 import { layout } from './glyphs.ts'
 import type { Hoop, Mark, Prop, Sim, Split, Stray, Walker, Zone } from './sim.ts'
+import { TRAP_DELAY } from './sim.ts'
 import { DOTS_PER_WALKER, RADIUS } from './tuning.ts'
 
 const INK = '#1c1b19'
@@ -417,6 +418,67 @@ export class Renderer {
       return
     }
 
+    if (p.kind === 'roller') {
+      const r = p.w / 2 - PEN / 2
+      c.save()
+      c.translate(x, y)
+      c.rotate(x / (p.w / 2))
+      c.beginPath()
+      c.arc(0, 0, r, 0, 7)
+      this.pen(pass, PEN, 'ink')
+      if (pass === PRINT) {
+        // Paper scratches, so it visibly rolls.
+        c.beginPath()
+        for (const t of [0, 2.1, 4.2]) {
+          c.moveTo(Math.cos(t) * r * 0.75, Math.sin(t) * r * 0.75)
+          c.lineTo(Math.cos(t + 0.7) * r * 0.62, Math.sin(t + 0.7) * r * 0.62)
+        }
+        c.strokeStyle = PAPER
+        c.lineWidth = 0.09
+        c.stroke()
+      }
+      c.restore()
+      return
+    }
+    if (p.kind === 'trap') {
+      const n = Math.round(p.w / 0.85)
+      const k = p.sprung === undefined ? 0 : Math.min(1, Math.max(0, p.sprung - TRAP_DELAY) * 14)
+      const tall = 0.36 + 0.64 * k
+      const shake = p.sprung !== undefined && k < 1 ? Math.sin(time * 90) * 0.05 : 0
+      c.beginPath()
+      for (let i = 0; i < n; i++) {
+        c.moveTo(x + i * 0.85 + 0.18 + shake, y - 0.06)
+        c.lineTo(x + (i + 0.5) * 0.85 + shake, y - tall + 0.06)
+        c.lineTo(x + (i + 1) * 0.85 - 0.18 + shake, y - 0.06)
+        c.closePath()
+      }
+      this.pen(pass, 0.12, 'ink', HALO * (0.4 + 0.6 * k))
+      return
+    }
+    if (p.kind === 'snapper' && p.leap) {
+      // All mouth, on a long neck.
+      const open = p.leap.full ? 0.05 : 0.35 + 0.3 * Math.abs(Math.sin(time * 9 + p.leap.phase))
+      c.beginPath()
+      c.moveTo(x, y + 0.4)
+      c.quadraticCurveTo(x + Math.sin(time * 4) * 0.4, y + 1.6, x, p.leap.y + 4)
+      this.pen(pass, 0.26, undefined, 0.16)
+      c.save()
+      c.translate(x, y)
+      c.rotate(-Math.PI / 2)
+      c.beginPath()
+      c.arc(0, 0, 0.5, open, -open)
+      c.lineTo(-0.1, 0)
+      c.closePath()
+      this.pen(pass, PEN, 'ink')
+      if (pass === PRINT) {
+        c.beginPath()
+        c.arc(-0.05, -0.3, 0.06, 0, 7)
+        c.fillStyle = PAPER
+        c.fill()
+      }
+      c.restore()
+      return
+    }
     if (p.kind === 'catapult') return this.catapult(p, x, y, pass)
     if (p.kind === 'bell') return this.bell(p, x, y, pass, time)
     if (p.kind === 'gate') {
