@@ -14,7 +14,7 @@ export type Pt = { x: number; y: number }
 type Tracked = { body: Body; px: number; py: number; pa: number }
 
 /** The three little strokes. Everyone who reaches one hops. */
-export type Mark = { id: number; x: number; y: number; pulse: number; pad: boolean; lane: Lane; /** On a ceiling. */ flip: boolean }
+export type Mark = { id: number; x: number; y: number; pulse: number; pad: boolean; lane: Lane; /** On a ceiling. */ flip: boolean; /** Left by a passed-on hop: only to look at, nobody else hops from it. */ relay?: boolean; /** Made right after the one in front was lost: everybody pays attention, nobody is sloppy. */ exact?: boolean }
 
 /** 1 = on the high road (or on a platform), 0 = everywhere else. Each road has its own front-runner. */
 export type Lane = 0 | 1
@@ -42,6 +42,12 @@ export type Walker = Tracked & {
   dir: 1 | -1
   turn: number
   usedPad: Mark | null
+  /** When a passed-on hop reaches this walker, or -1. */
+  relayAt: number
+  /** Until then the danger behind the relay cannot catch it. */
+  safeTill: number
+  /** Last time it hopped straight from a tap. */
+  tappedAt: number
   stuck: number
   phase: number
   chomp: number
@@ -97,6 +103,9 @@ export type Prop = Tracked & {
 /** Hanging bridges sag and sway with whoever walks on them. */
 type Bridge = { x: number; y: number; n: number; load: number; now: number }
 
+/** Something that goes down the line one by one. While it does, a tap belongs to the next one in its way. */
+type Menace = { x: number; speed: number; lane: Lane; till: number }
+
 /** Whoever hops through splits in two, as long as there are splits left. */
 export type Hoop = { x: number; y: number; left: number; pulse: number }
 /** Stretch of road on which the giant runs behind the crowd. */
@@ -109,6 +118,7 @@ export type Puff = { x: number; y: number; t: number; big: boolean; size?: numbe
 
 export type SimEvent =
   | { type: 'jump'; leader: boolean; strength: number }
+  | { type: 'relay'; first: boolean }
   | { type: 'fling' }
   | { type: 'ding' }
   | { type: 'pop' }
@@ -192,11 +202,16 @@ export class Sim {
   private buffer = 0
   /** Lanes that already hopped for the current tap. */
   private answered = new Set<Lane>()
+  /** Lanes on which it was passed on to the next one in danger. */
+  private passed = new Set<Lane>()
   private clashes: { w: Walker; foe: Prop; vy: number }[] = []
   private snatched = new Set<Walker>()
   private lift = 0
   private ids = 1
   private doomed = new Set<Walker>()
+  private menaces: Menace[] = []
+  /** Where and when each road last lost somebody. */
+  private losses = [{ x: 0, at: -9 }, { x: 0, at: -9 }]
   private eaten = new Set<Walker>()
   private autoTap = 1.6
 
@@ -261,6 +276,7 @@ export class Sim {
     }
     this.buffer = T.BUFFER
     this.answered.clear()
+    this.passed.clear()
   }
 
   // ---- building blocks used by the level ----------------------------------
@@ -547,7 +563,7 @@ export class Sim {
     })
     const w: Walker = {
       id: this.ids++, body, px: x, py: y, pa: 0,
-      alive: true, grounded: false, air: 0, jumpT: -1, used: [0, 0], usedPad: null, lane: 0, split: null, dir: 1, turn: 1,
+      alive: true, grounded: false, air: 0, jumpT: -1, used: [0, 0], usedPad: null, relayAt: -1, safeTill: -1, tappedAt: -9, lane: 0, split: null, dir: 1, turn: 1,
       stuck: 0, phase: this.rnd() * 6, chomp: 0, squash: 0, deadFor: 0,
     }
     const s = this.splits.find((q) => x >= q.from && x < q.to)
@@ -594,6 +610,10 @@ export class Sim {
           if (prop.leap.full) return
           prop.leap.full = true
           this.eaten.add(hit.w)
+          this.doomed.add(hit.w)
+        } else if (prop.kind === 'roller') {
+          if (this.time < hit.w.safeTill) return
+          this.threaten(hit.w, prop.body.getPosition().x, prop.speed ?? 0)
           this.doomed.add(hit.w)
         } else this.doomed.add(hit.w)
         return
@@ -670,20 +690,78 @@ export class Sim {
 
   // ---- the crowd -------------------------------------------------------------
 
-  /** Front-most walker that can still react; one that was flung into the sky does not count. */
+  /** Front-most walker that can still react; one that was flung into the sky or is dropping into a pit does not count. */
   get leader(): Walker | undefined {
-    return this.walkers.find((w) => w.air < 1.15) ?? this.walkers[0]
+    return this.walkers.find((w) => w.air < 1.15 && !this.lost(w)) ?? this.walkers[0]
+  }
+
+  /** Feet below the road and on the way down: still alive for a moment, but no longer able to hop. */
+  private lost(w: Walker) {
+    if (w.grounded || w.air < T.COYOTE || w.body.getLinearVelocity().y * w.dir <= 0) return false
+    const p = w.body.getPosition()
+    // Whoever simply walked off the edge is lost at once. In a dense line there is always one of those, and it must not swallow the tap.
+    if ((p.y - this.floor(w)) * w.dir < (w.jumpT < 0 ? 0.1 - T.RADIUS : 0)) return false
+    // Bridges sag below the road, that is not a fall.
+    return !this.props.some((q) => q.kind === 'plank' && !q.rope && Math.abs(q.body.getPosition().x - p.x) < q.w / 2 + 0.5)
+  }
+
+  // ---- the passed-on hop ------------------------------------------------------
+
+  /** Somebody right in front of this one was lost a moment ago, or is dropping into a pit just now. */
+  private warned(w: Walker) {
+    const x = w.body.getPosition().x
+    const loss = this.losses[w.lane]
+    return (loss.x > x && this.time - loss.at < T.RELAY) || this.walkers.some((q) => q.lane === w.lane && q.body.getPosition().x > x && this.lost(q))
+  }
+
+  /** Remember what is going down the line, and how fast. */
+  private threaten(w: Walker, x: number, speed: number) {
+    this.menaces = this.menaces.filter((m) => m.lane !== w.lane)
+    this.menaces.push({ x, speed, lane: w.lane, till: this.time + T.RELAY })
+  }
+
+  /**
+   * The next one in danger takes the tap and passes it back. Strokes on the ground would be too slow here:
+   * the danger comes towards the crowd, so the hop runs down the line faster than it does.
+   */
+  private relay(m: Menace) {
+    const line = this.walkers.filter((w) => w.lane === m.lane && !this.doomed.has(w) && w.body.getPosition().x < m.x)
+    const heir = line.find((w) => w.grounded || (w.air < T.COYOTE && w.jumpT < 0))
+    if (!heir) return false
+    const p = heir.body.getPosition()
+    // A trap stays where it is, and whoever still has strokes ahead of it will hop there.
+    if (!m.speed && this.marks.some((k) => !k.pad && !k.relay && k.lane === m.lane && k.id > heir.used[k.lane] && k.x > p.x - 0.5 && k.x < m.x)) return false
+    // Rollers come closer, so it has to outrun them. Traps wait: hop shortly before they begin.
+    const from = m.speed ? p.x : Math.min(p.x, m.x - this.pace * 0.15)
+    const run = (this.pace + m.speed) * (m.speed ? T.RELAY_LEAD : 1)
+    for (const w of line) w.relayAt = this.time + Math.max(0, from - w.body.getPosition().x) / run
+    this.marks.push({ id: 0, x: p.x, y: p.y + T.RADIUS * heir.dir, pulse: 1, pad: false, lane: m.lane, flip: heir.dir < 0, relay: true })
+    this.emit({ type: 'relay', first: true })
+    return true
+  }
+
+  private takeRelay(w: Walker) {
+    if (w.relayAt < 0 || this.time < w.relayAt) return
+    if (this.time > w.relayAt + 0.3) w.relayAt = -1
+    else if (w.grounded || (w.air < T.COYOTE && w.jumpT < 0)) {
+      w.relayAt = -1
+      w.safeTill = this.time + T.RELAY_SAFE
+      this.launch(w, T.JUMP)
+      const p = w.body.getPosition()
+      this.puffs.push({ x: p.x, y: p.y + T.RADIUS * w.dir, t: 0.12, big: false, size: 0.6 })
+      this.emit({ type: 'relay', first: false })
+    }
   }
 
   /** Everyone who answers the button: the leader, plus the first one on the other road. */
   heads(): Walker[] {
     const lead = this.leader
     if (!lead) return []
-    const other = this.walkers.find((w) => w.lane !== lead.lane && w.air < 1.15)
+    const other = this.walkers.find((w) => w.lane !== lead.lane && w.air < 1.15 && !this.lost(w))
     if (!other || other.split !== lead.split) return [lead]
     // Outside a divider, whoever still has strokes ahead is a follower and waits for them.
     const x = other.body.getPosition().x
-    const waits = !lead.split && this.marks.some((m) => !m.pad && m.lane === other.lane && m.id > other.used[m.lane] && m.x > x - 0.5)
+    const waits = !lead.split && this.marks.some((m) => !m.pad && !m.relay && m.lane === other.lane && m.id > other.used[m.lane] && m.x > x - 0.5)
     return waits ? [lead] : [lead, other]
   }
 
@@ -740,15 +818,18 @@ export class Sim {
   }
 
   private jump(w: Walker, mark: Mark) {
-    const power = mark.pad ? T.PAD_JUMP : T.JUMP
+    this.launch(w, mark.pad ? T.PAD_JUMP : T.JUMP)
+    mark.pulse = 1
+    if (mark.pad) w.usedPad = mark
+    else w.used[mark.lane] = mark.id
+  }
+
+  private launch(w: Walker, power: number) {
     w.body.setLinearVelocity(new Vec2(this.pace, -power * w.dir))
     w.jumpT = 0
     w.grounded = false
     w.air = T.COYOTE
     w.squash = -1
-    mark.pulse = 1
-    if (mark.pad) w.usedPad = mark
-    else w.used[mark.lane] = mark.id
   }
 
   private think(w: Walker, i: number, n: number, rank: number, length: number, dt: number) {
@@ -773,10 +854,12 @@ export class Sim {
     // Follow the crest of a ramp instead of sailing off it and past the next stroke.
     if (w.split && !w.split.flip && w.jumpT < 0 && w.air > 0 && w.air < 0.03 && vel.y < 0) w.body.setLinearVelocity(new Vec2(vel.x, 0))
 
+    this.takeRelay(w)
     // Followers hop where their front-runner did.
     if (w.grounded || (w.air < T.COYOTE && w.jumpT < 0)) {
       for (const m of this.marks) {
-        const off = m.pad ? 0 : whim(w.id, m.id) * T.SLOPPY * Math.min(1, i / T.SLOPPY_FROM) * this.pace
+        if (m.relay) continue
+        const off = m.pad || m.exact ? 0 : whim(w.id, m.id) * T.SLOPPY * Math.min(1, i / T.SLOPPY_FROM) * this.pace
         if (pos.x < m.x + off || pos.x > m.x + off + (m.pad ? 1.4 : 0.9)) continue
         if (m.pad ? w.usedPad !== m : m.lane === w.lane && m.id > w.used[m.lane]) {
           this.jump(w, m)
@@ -889,9 +972,15 @@ export class Sim {
     if (!w.alive) return
     w.alive = false
     this.walkers.splice(this.walkers.indexOf(w), 1)
+    if (this.time - w.tappedAt < T.HANDBACK) {
+      // It had only just been tapped: the hop is handed back, for the next one.
+      this.buffer = T.BUFFER
+      this.answered.delete(w.lane)
+    }
     this.fallen.push(w)
     const p = w.body.getPosition()
     const v = w.body.getLinearVelocity()
+    this.losses[w.lane] = { x: p.x, at: this.time }
     for (let f = w.body.getFixtureList(); f; f = f.getNext()) f.setFilterData({ groupIndex: 0, categoryBits: WALKER, maskBits: 0 })
     w.body.setGravityScale(1)
     w.body.setFixedRotation(false)
@@ -959,15 +1048,26 @@ export class Sim {
 
     this.walkers.sort((a, b) => b.body.getPosition().x - a.body.getPosition().x)
     this.buffer -= dt
+    for (const m of this.menaces) m.x -= m.speed * dt
+    this.menaces = this.menaces.filter((m) => m.till > this.time)
     if (this.buffer > 0) {
       const heads = this.heads()
+      for (const m of this.menaces) {
+        if (this.passed.has(m.lane) || !this.relay(m)) continue
+        this.passed.add(m.lane)
+        // Nobody left in front of the danger: the relay was the whole answer.
+        if (heads.some((h) => h.lane === m.lane && h.relayAt >= 0)) this.answered.add(m.lane)
+      }
       for (const head of heads) {
         if (this.answered.has(head.lane) || !(head.grounded || (head.air < T.COYOTE && head.jumpT < 0))) continue
         const p = head.body.getPosition()
-        const mark: Mark = { id: ++this.lastMarkId, x: p.x, y: p.y + T.RADIUS * head.dir, pulse: 1, pad: false, lane: head.lane, flip: head.dir < 0 }
+        // Hopped a moment after the edge: the strokes stay on the road, or the others would step past it too.
+        const late = head.grounded ? 0 : head.air
+        const mark: Mark = { id: ++this.lastMarkId, x: p.x - (late ? late * this.pace + 0.1 : 0), y: p.y + (T.RADIUS - (T.GRAVITY * late * late) / 2) * head.dir, pulse: 1, pad: false, lane: head.lane, flip: head.dir < 0, exact: this.warned(head) }
         this.marks.push(mark)
         this.answered.add(head.lane)
         this.jump(head, mark)
+        head.tappedAt = this.time
         this.emit({ type: 'jump', leader: true, strength: 1 })
       }
       if (heads.every((h) => this.answered.has(h.lane))) this.buffer = 0
@@ -1051,6 +1151,10 @@ export class Sim {
       this.eat(w)
       return
     }
+    if (foe.speed > 2 && p.kind === 'grunt') {
+      if (this.time < w.safeTill) return
+      this.threaten(w, at.x, foe.speed)
+    }
     this.doomed.add(w)
     if (p.kind === 'bird') {
       foe.full = true
@@ -1115,7 +1219,11 @@ export class Sim {
       const q = w.body.getPosition()
       if (q.x < at.x - 0.2 || q.x > at.x + p.w + 0.2 || q.y > at.y) continue
       if (up ? q.y + T.RADIUS > at.y - 0.75 : w.grounded && q.y + T.RADIUS > at.y - 0.2) {
-        if (up) this.doomed.add(w)
+        if (up) {
+          if (this.time < w.safeTill) continue
+          this.threaten(w, at.x, 0)
+          this.doomed.add(w)
+        }
         else p.sprung ??= 0
       }
     }

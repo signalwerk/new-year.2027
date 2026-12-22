@@ -133,6 +133,11 @@ export class Band {
         if (e.leader) this.tone('triangle', 300, 720, t, 0.13, 0.4)
         else this.tone('triangle', 420 + 300 * e.strength, 800 + 300 * e.strength, t, 0.07, 0.1)
         break
+      case 'relay':
+        // Brighter than the usual hop: somebody caught it in time.
+        if (e.first) for (const [i, n] of [76, 83].entries()) this.tone('triangle', hz(n), hz(n) * 1.5, t + i * 0.05, 0.12, 0.3)
+        else this.tone('triangle', 620, 1150, t, 0.07, 0.09)
+        break
       case 'pad':
         this.tone('sine', 200, 900, t, 0.22, 0.22)
         break
