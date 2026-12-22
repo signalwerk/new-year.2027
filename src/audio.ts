@@ -19,6 +19,8 @@ export class Band {
   private noise!: AudioBuffer
   private nextAt = 0
   private beat = 0
+  private joinedAt = 0
+  private joins = 0
 
   constructor(muted: boolean) {
     this.muted = muted
@@ -143,6 +145,15 @@ export class Band {
         break
       }
       case 'join':
+        // A burst of recruits climbs the scale instead of piling up fanfares.
+        if (t - this.joinedAt < 0.25) {
+          this.joins = (this.joins + 1) % SCALE.length
+          this.joinedAt = t
+          this.tone('square', hz(SCALE[this.joins]), hz(SCALE[this.joins]), t, 0.1, 0.09)
+          break
+        }
+        this.joins = 0
+        this.joinedAt = t
         ;[72, 76, 79, 84].forEach((n, i) => this.tone('square', hz(n), hz(n), t + i * 0.055, 0.1, 0.1))
         break
       case 'die':
@@ -154,6 +165,20 @@ export class Band {
         break
       case 'crack':
         this.hiss(3000, t, 0.05, 0.4)
+        break
+      case 'boom':
+        this.tone('sine', 160, 32, t, 0.5, 0.8)
+        this.hiss(500, t, 0.35, 0.9)
+        break
+      case 'fuse':
+        this.hiss(6000, t, 0.7, 0.25)
+        break
+      case 'roar':
+        this.tone('sawtooth', 95, 48, t, 0.9, 0.4)
+        this.tone('square', 63, 40, t + 0.05, 0.8, 0.22)
+        break
+      case 'gulp':
+        this.tone('sine', 320, 60, t, 0.14, 0.5)
         break
       case 'over':
         ;[67, 64, 60, 55].forEach((n, i) => this.tone('triangle', hz(n), hz(n) * 0.97, t + 0.15 + i * 0.17, 0.26, 0.35))

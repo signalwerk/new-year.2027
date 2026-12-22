@@ -15,8 +15,8 @@ export const COYOTE = 0.09
 export const RADIUS = 0.5
 export const SPACING = 1.15
 export const START_CROWD = 7
-export const MAX_CROWD = 26
-export const DOTS_PER_WALKER = 12
+export const MAX_CROWD = 36
+export const DOTS_PER_WALKER = 8
 
 const PACE_MIN = 6
 const PACE_GAIN = 4.6

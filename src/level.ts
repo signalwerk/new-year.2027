@@ -6,7 +6,7 @@ import * as T from './tuning.ts'
  * Visual grammar: outlined things are toys (push, ride, topple them), solid black kills.
  * Widths are expressed in seconds of marching, so scenes stay fair as the pace rises.
  */
-type Scene = { name: string; from: number; weight: number; build: (l: Level) => void }
+type Scene = { name: string; from: number; weight: number; /** Mostly wins or mostly costs walkers. */ mood?: 'gain' | 'risk'; build: (l: Level) => void }
 
 export class Level {
   /** Where the next piece of ground starts. */
@@ -31,7 +31,7 @@ export class Level {
 
   begin() {
     this.started = true
-    this.script = ['pit', 'spikes', 'stray', 'crates', 'trampoline', 'steps']
+    this.script = ['pit', 'cage', 'spikes', 'hoop', 'bomb', 'parade', 'saw', 'trampoline']
   }
 
   fill() {
@@ -77,15 +77,19 @@ export class Level {
     if (wanted) scene = SCENES.find((s) => s.name === wanted)
     if (!scene) {
       const pool = SCENES.filter((s) => s.from <= this.d && !this.recent.includes(s.name))
-      let pick = this.r(0, pool.reduce((sum, s) => sum + s.weight, 0))
-      scene = pool.find((s) => (pick -= s.weight) <= 0) ?? pool[0]
+      // A small crowd meets more friends, a big one more trouble.
+      const crowd = this.sim.walkers.length
+      const lean = { gain: crowd < 6 ? 2.6 : crowd > 20 ? 0.6 : 1, risk: crowd < 6 ? 0.6 : crowd > 16 ? 1.7 : 1 }
+      const weigh = (s: Scene) => s.weight * (s.mood ? lean[s.mood] : 1)
+      let pick = this.r(0, pool.reduce((sum, s) => sum + weigh(s), 0))
+      scene = pool.find((s) => (pick -= weigh(s)) <= 0) ?? pool[0]
     }
-    this.recent = [...this.recent, scene.name].slice(-3)
+    this.recent = [...this.recent, scene.name].slice(-4)
     this.log.push({ x: this.x, name: scene.name })
     const before = this.sim.props.length
     scene.build(this)
-    this.flat(this.p * (1.25 - 0.6 * this.d))
-    for (const p of this.sim.props.slice(before)) if (p.kind === 'box' || p.kind === 'ball') p.limit = this.x - 1.5
+    this.flat(this.p * (1.1 - 0.5 * this.d))
+    for (const p of this.sim.props.slice(before)) if (LOOSE.has(p.kind)) p.limit = this.x - 1.5
   }
 
   // ---- ground ---------------------------------------------------------------
@@ -139,7 +143,109 @@ export class Level {
   }
 }
 
+/** Things that can be shoved along the road. */
+const LOOSE = new Set(['box', 'ball', 'bomb', 'cage'])
+
 const SCENES: Scene[] = [
+  {
+    // Hop through and split in two. The ripple decides how many of the crowd make it.
+    name: 'hoop', from: 0, weight: 3.4, mood: 'gain',
+    build(l) {
+      const risky = l.d > 0.3 && l.r(0, 1) < 0.5
+      l.flat(1.5)
+      const take = l.x - 0.5
+      const x = take + l.p * 0.39
+      l.sim.hoops.push({ x, y: l.y - 3.2, left: l.n(3, 5 + Math.round(l.d * 3)), pulse: 0 })
+      l.arc(take, l.y, 0.06, 2)
+      l.cue(take, 0.06)
+      if (risky) l.gap(l.p * 0.4)
+      l.flat(l.p * 0.75)
+    },
+  },
+  {
+    // Knock three times and the prisoners join.
+    name: 'cage', from: 0, weight: 2.8, mood: 'gain',
+    build(l) {
+      l.flat(2.5)
+      l.sim.addCage(l.x, l.y, l.n(3, 5))
+      l.flat(5)
+    },
+  },
+  {
+    // Another procession comes the other way and turns around.
+    name: 'parade', from: 0, weight: 2.2, mood: 'gain',
+    build(l) {
+      const n = l.n(3, 6)
+      const x0 = l.x
+      l.flat(l.p * 1.4)
+      for (let i = 0; i < n; i++) l.sim.strays.push({ x: x0 + 4 + i * 1.1, y: l.y, joined: false, vx: -0.5 })
+      l.flat(Math.max(0, n * 1.1 + 5 - l.p * 1.4))
+    },
+  },
+  {
+    // One touch lights it. Shove it and the front row goes up with it; hop over and nothing happens.
+    name: 'bomb', from: 0, weight: 2.8, mood: 'risk',
+    build(l) {
+      const n = l.d > 0.35 ? l.n(1, 3) : 1
+      l.flat(1.5)
+      for (let i = 0; i < n; i++) {
+        l.sim.addBomb(l.x, l.y)
+        l.arc(l.x - 1.9, l.y, 0.06, 3)
+        l.cue(l.x - 1.9, 0.06)
+        l.flat(l.p * 0.98)
+      }
+      // Something to blow up, right behind the last one.
+      for (let r = 0; r < 3; r++) l.sim.addBox(l.x, l.y - 0.4 - r * 0.8, 0.8, 0.8, 0.2)
+      l.flat(5)
+    },
+  },
+  {
+    name: 'saw', from: 0, weight: 2.8, mood: 'risk',
+    build(l) {
+      const amp = l.r(0.8, 1.2 + 0.7 * l.d)
+      l.flat(2)
+      l.sim.addSaw(l.x, l.y, amp, l.r(2, 2.6 + l.d))
+      const take = l.x - l.p * 0.4
+      l.cue(take, 0.1)
+      l.arc(take, l.y, 0.1, 4)
+      l.flat(2.5)
+    },
+  },
+  {
+    // The giant eats whoever dawdles, so every stumble in here is expensive.
+    name: 'giant', from: 0.14, weight: 2, mood: 'risk',
+    build(l) {
+      const from = l.x
+      l.flat(l.p * 0.6)
+      for (const name of ['crates', l.r(0, 1) < 0.5 ? 'spikes' : 'pit', l.r(0, 1) < 0.5 ? 'steps' : 'dominoes']) {
+        SCENES.find((s) => s.name === name)?.build(l)
+        l.flat(l.p * 0.45)
+      }
+      l.sim.chases.push({ from, to: l.x })
+      l.row(l.x + 1, l.y, 6)
+      l.flat(6)
+    },
+  },
+  {
+    // Trampolines on tiny islands: hands off the button.
+    name: 'bouncechain', from: 0.1, weight: 1.8,
+    build(l) {
+      l.flat(1.5)
+      l.sim.addPad(l.x, l.y)
+      l.arc(l.x, l.y, 0, 5, T.PAD_JUMP)
+      for (let i = l.n(1, 2); i > 0; i--) {
+        const land = l.x + l.p
+        l.flat(1.6)
+        l.gap(land - 1.6 - l.x)
+        l.flat(1)
+        l.sim.addPad(l.x, l.y)
+        l.arc(l.x, l.y, 0, 5, T.PAD_JUMP)
+      }
+      l.flat(1.6)
+      l.gap(l.p * 0.5)
+      l.flat(3)
+    },
+  },
   {
     name: 'pit', from: 0, weight: 3,
     build(l) {
@@ -163,7 +269,7 @@ const SCENES: Scene[] = [
   },
   {
     // Spikes and gaps on a steady beat: the ripple of the last hop is still running when the next one starts.
-    name: 'gauntlet', from: 0.3, weight: 3.2,
+    name: 'gauntlet', from: 0.25, weight: 3, mood: 'risk',
     build(l) {
       const n = l.n(3, 3 + Math.round(l.d * 3))
       for (let i = 0; i < n; i++) {
@@ -180,13 +286,13 @@ const SCENES: Scene[] = [
     },
   },
   {
-    name: 'stray', from: 0, weight: 2.4,
+    name: 'stray', from: 0, weight: 2.4, mood: 'gain',
     build(l) {
       const w = l.r(4, 5.5)
       const x = l.x + 3
       const y = l.y - 3
       l.sim.addPlatform(x, y, w)
-      l.sim.strays.push({ x: x + w * 0.62, y, joined: false })
+      for (let i = l.n(2, 3); i > 0; i--) l.sim.strays.push({ x: x + w - 0.3 - i * 1.05, y, joined: false })
       l.arc(l.x + 0.4, l.y, T.HOLD_MAX, 3)
       l.cue(l.x + 0.4, T.HOLD_MAX)
       l.flat(w + 5)

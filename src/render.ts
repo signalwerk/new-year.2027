@@ -1,5 +1,5 @@
 import { layout } from './glyphs.ts'
-import type { Mark, Prop, Sim, Walker } from './sim.ts'
+import type { Hoop, Mark, Prop, Sim, Walker } from './sim.ts'
 import { DOTS_PER_WALKER, RADIUS } from './tuning.ts'
 
 const INK = '#1c1b19'
@@ -33,7 +33,7 @@ const hash = (n: number) => {
   return s - Math.floor(s)
 }
 
-type Pose = { phase: number; air: boolean; mouth: number; squash: number; flail?: boolean }
+type Pose = { phase: number; air: boolean; mouth: number; squash: number; flail?: boolean; solid?: boolean }
 
 export class Renderer {
   viewW = 20
@@ -46,6 +46,8 @@ export class Renderer {
   private scale = 40
   private horizon = 8
   private safeTop = 0
+  private count = 0
+  private countAt = 0
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
@@ -178,6 +180,8 @@ export class Renderer {
     for (const p of sim.props) if (p.right > x0 - 4 && p.px - p.w < x1 + 4) this.prop(p, alpha, pass, camY)
     for (const m of sim.marks) if (m.x > x0 && m.x < x1) this.mark(m, pass)
 
+    for (const h of sim.hoops) if (h.x < x1) this.hoop(h, pass, false)
+
     for (const d of sim.dots) {
       if (d.x < x0 || d.x > x1) continue
       c.beginPath()
@@ -187,20 +191,23 @@ export class Renderer {
 
     for (const s of sim.strays) {
       if (s.x > x1) continue
-      const hop = Math.max(0, Math.sin(sim.time * 7))
+      const hop = s.vx ? 0 : Math.max(0, Math.sin(sim.time * 7 + s.x))
       c.save()
       c.translate(s.x, s.y - RADIUS - hop * 0.45)
       c.scale(-1, 1)
-      this.walker(pass, { phase: Math.PI / 2, air: hop > 0, mouth: 0.25 + hop * 0.35, squash: 0 })
+      this.walker(pass, { phase: s.vx ? sim.time * 12 + s.x : Math.PI / 2, air: hop > 0, mouth: 0.25 + hop * 0.35, squash: 0 })
       c.restore()
     }
 
     // Tail first, so the leader ends up on top when the queue gets tight.
     for (let i = sim.walkers.length - 1; i >= 0; i--) this.walkerAt(sim.walkers[i], alpha, pass)
 
+    for (const h of sim.hoops) if (h.x < x1) this.hoop(h, pass, true)
+    this.giant(sim, alpha, pass, camX)
+
     for (const p of sim.puffs) {
       const k = p.t / 0.4
-      const r = (p.big ? 0.9 : 0.7) + k * (p.big ? 1.1 : 0.7)
+      const r = ((p.big ? 0.9 : 0.7) + k * (p.big ? 1.1 : 0.7)) * (p.size ?? 1)
       c.beginPath()
       for (let i = 0; i < 7; i++) {
         const a = (i / 7) * Math.PI * 2 - 1.57
@@ -209,6 +216,31 @@ export class Renderer {
       }
       this.pen(pass, PEN * (1.1 - k), undefined, HALO * (1 - k))
     }
+  }
+
+  /** Half a hoop at a time, so the crowd passes through the middle of it. */
+  private hoop(h: Hoop, pass: Pass, front: boolean) {
+    const c = this.ctx
+    const k = 1 + h.pulse * 0.15
+    c.beginPath()
+    c.ellipse(h.x, h.y, 0.5 * k, 1.45 * k, 0, front ? -Math.PI / 2 : Math.PI / 2, front ? Math.PI / 2 : Math.PI * 1.5)
+    this.pen(pass, h.left > 0 ? 0.22 : 0.08, undefined, h.left > 0 ? HALO : 0.12)
+    if (front && h.left > 0) this.text(pass, String(h.left), h.x, h.y - 2.75, 0.7 * k, 0.5, -1, 0.07)
+  }
+
+  /** Same creature, forty times the appetite. Solid black, like everything that kills. */
+  private giant(sim: Sim, alpha: number, pass: Pass, camX: number) {
+    const at = mix(sim.pgiant, sim.giant, alpha)
+    if (at < -4.4) return
+    const c = this.ctx
+    const x = camX + at
+    const k = 4.4
+    c.save()
+    c.translate(x - 0.36 * k, sim.giantY - RADIUS * k)
+    c.scale(k, k)
+    const snap = Math.abs(Math.sin(sim.time * 5))
+    this.walker(pass, { phase: sim.time * 8, air: false, mouth: sim.gulp > 0 ? 0.06 : 0.15 + snap * 0.55, squash: sim.gulp * 0.4, solid: true })
+    c.restore()
   }
 
   private prop(p: Prop, alpha: number, pass: Pass, camY: number) {
@@ -270,6 +302,16 @@ export class Renderer {
     c.translate(x, y)
     if (p.touched !== undefined && p.touched < 0.7) c.translate(Math.sin(p.touched * 70) * 0.05, 0)
     c.rotate(a)
+    if (p.kind === 'saw' && p.sweep) {
+      // The slot it runs in shows how far it can reach.
+      c.save()
+      c.rotate(-a)
+      c.beginPath()
+      c.moveTo(p.sweep.x - p.sweep.amp - x, 0.44)
+      c.lineTo(p.sweep.x + p.sweep.amp - x, 0.44)
+      this.pen(pass, 0.12)
+      c.restore()
+    }
     const w = p.w / 2 - PEN / 2
     const h = p.h / 2 - PEN / 2
     c.beginPath()
@@ -281,6 +323,61 @@ export class Renderer {
         c.arc(0, 0, w * 0.5, -0.9, 0.7)
         this.pen(pass)
         break
+      case 'saw':
+        for (let i = 0; i < 20; i++) {
+          const r = i % 2 ? 0.52 : 0.76
+          c.lineTo(Math.cos((i / 10) * Math.PI) * r, Math.sin((i / 10) * Math.PI) * r)
+        }
+        c.closePath()
+        this.pen(pass, 0.08, 'ink')
+        if (pass === PRINT) {
+          c.beginPath()
+          c.arc(0, 0, 0.17, 0, 7)
+          c.fillStyle = PAPER
+          c.fill()
+        }
+        break
+      case 'bomb': {
+        const lit = p.fuse !== undefined
+        const flash = lit && Math.sin((p.fuse ?? 0) * 45) > 0
+        c.scale(lit ? 1.12 : 1, lit ? 1.12 : 1)
+        c.arc(0, 0, w, 0, 7)
+        this.pen(pass, PEN, flash ? 'paper' : 'ink')
+        c.rotate(-a)
+        c.beginPath()
+        c.moveTo(0, -w)
+        c.quadraticCurveTo(0.02, -w - 0.32, 0.3, -w - 0.3)
+        this.pen(pass, 0.1)
+        if (lit) {
+          c.beginPath()
+          for (let i = 0; i < 5; i++) {
+            const t = i * 1.257 + (p.fuse ?? 0) * 20
+            c.moveTo(0.38 + Math.cos(t) * 0.12, -w - 0.32 + Math.sin(t) * 0.12)
+            c.lineTo(0.38 + Math.cos(t) * 0.3, -w - 0.32 + Math.sin(t) * 0.3)
+          }
+          this.pen(pass, 0.08)
+        }
+        break
+      }
+      case 'cage': {
+        c.rect(-w, -h, w * 2, h * 2)
+        this.pen(pass, PEN, 'paper')
+        for (const side of [-0.45, 0.45]) {
+          c.save()
+          c.translate(side, h - 0.62)
+          c.scale(0.95 * -Math.sign(side), 0.95)
+          this.walker(pass, { phase: 1.57, air: true, mouth: 0.5, squash: 0 })
+          c.restore()
+        }
+        c.beginPath()
+        for (const bar of [-0.5, 0, 0.5]) {
+          const bend = (p.hits ?? 0) * 0.09 * (bar || 0.4)
+          c.moveTo(bar, -h)
+          c.quadraticCurveTo(bar + bend * 2, 0, bar, h)
+        }
+        this.pen(pass, 0.1)
+        break
+      }
       case 'wrecker':
         c.arc(0, 0, w, 0, 7)
         this.pen(pass, PEN, 'ink')
@@ -386,7 +483,7 @@ export class Renderer {
       c.lineTo(-0.1, head + 0.04)
       c.closePath()
     }
-    if (pass === PRINT) {
+    if (pass === PRINT && !o.solid) {
       // Hairline of paper keeps heads readable when the crowd bunches up.
       face()
       c.strokeStyle = PAPER
@@ -405,23 +502,30 @@ export class Renderer {
       c.lineTo(heelX, heelY)
       c.lineTo(heelX + Math.cos(toe) * 0.18, heelY + Math.sin(toe) * 0.18)
     }
-    this.pen(pass)
+    const halo = o.solid ? HALO / 3 : HALO
+    this.pen(pass, PEN, undefined, halo)
 
     face()
-    this.pen(pass, PEN, 'paper')
+    this.pen(pass, PEN, o.solid ? 'ink' : 'paper', halo)
+    if (o.solid) {
+      c.beginPath()
+      c.arc(0.02, head - 0.2, 0.05, 0, 7)
+      c.fillStyle = PAPER
+      if (pass === PRINT) c.fill()
+    }
   }
 
   // ---- lettering --------------------------------------------------------------------
 
   /** Returns the width in px. In `cast` mode every E is played by a walker. */
-  private text(pass: Pass, str: string, x: number, y: number, size: number, align: 0 | 0.5 | 1 = 0.5, cast = -1) {
+  private text(pass: Pass, str: string, x: number, y: number, size: number, align: 0 | 0.5 | 1 = 0.5, cast = -1, cut = 2) {
     const c = this.ctx
     const k = size / 6
     const wide = (ch: string) => (cast >= 0 && ch === 'E' ? 4.6 : undefined)
     const width = layout(str, wide)
     c.save()
     c.translate(x - width * k * align, y)
-    if (pass === EDGE) c.translate(2, 2)
+    if (pass === EDGE) c.translate(cut, cut)
     c.scale(k, k)
     c.lineCap = 'round'
     c.lineJoin = 'round'
@@ -502,7 +606,12 @@ export class Renderer {
     c.scale(icon, icon)
     this.walker(pass, { phase: 1.57, air: true, mouth: 0.32, squash: 0 })
     c.restore()
-    this.text(pass, String(sim.walkers.length), 16 + icon * 1.55, top, small, 0)
+    if (sim.walkers.length !== this.count) {
+      this.count = sim.walkers.length
+      this.countAt = ui.time
+    }
+    const pop = small * (1 + 0.45 * Math.max(0, 1 - (ui.time - this.countAt) * 5))
+    this.text(pass, String(sim.walkers.length), 16 + icon * 1.55, top - (pop - small) / 2, pop, 0)
     for (let i = 0; i < DOTS_PER_WALKER; i++) {
       const r = small * 0.14
       c.beginPath()
