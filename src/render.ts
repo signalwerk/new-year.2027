@@ -1,6 +1,6 @@
 import { layout } from './glyphs.ts'
 import { roadY } from './level.ts'
-import type { Hoop, Mark, Prop, Ride, Sim, Split, Stray, Walker, Zone } from './sim.ts'
+import type { Hoop, Switch, Mark, Prop, Ride, Sim, Split, Stray, Walker, Zone } from './sim.ts'
 import { TRAP_DELAY } from './sim.ts'
 import { DOTS_PER_WALKER, RADIUS } from './tuning.ts'
 
@@ -187,7 +187,7 @@ export class Renderer {
     }
 
     for (const z of sim.zones) if (z.from < x1 && z.to > x0) this.zone(z, pass, sim.time)
-    for (const s of sim.splits) if (s.from < x1) this.divider(s, pass)
+    for (const s of sim.splits) if (s.from < x1 && !s.gate) this.divider(s, pass)
     for (const p of sim.props) if (p.right > x0 - 4 && p.px - p.w < x1 + 4) this.prop(p, alpha, pass, camY, sim.time)
     for (const r of sim.rides) if (r.kind === 'cart' && r.from < x1) this.rails(sim, r, pass, x0, x1)
     for (const m of sim.marks) if (m.x > x0 && m.x < x1) this.mark(m, pass)
@@ -209,11 +209,14 @@ export class Renderer {
       }
       const hop = s.vx ? 0 : Math.max(0, Math.sin(sim.time * 7 + s.x))
       c.save()
-      c.translate(s.x, s.y - RADIUS - hop * 0.45)
-      c.scale(-1, 1)
+      const way = s.flip ? -1 : 1
+      c.translate(s.x, s.y - (RADIUS + hop * 0.45) * way)
+      c.scale(-1, way)
       this.walker(pass, { phase: s.vx ? sim.time * 12 + s.x : Math.PI / 2, air: hop > 0, mouth: 0.25 + hop * 0.35, squash: 0 })
       c.restore()
     }
+
+    for (const g of sim.switches) if (g.x < x1) this.gravity(g, pass, sim.time)
 
     // Tail first, so the leader ends up on top when the queue gets tight.
     for (let i = sim.walkers.length - 1; i >= 0; i--) if (sim.walkers[i].ride?.kind !== 'big') this.walkerAt(sim.walkers[i], alpha, pass)
@@ -222,6 +225,13 @@ export class Renderer {
     for (const h of sim.hoops) if (h.x < x1) this.hoop(h, pass, true)
     this.giant(sim, alpha, pass, camX)
 
+    for (const s of sim.shards) {
+      const r = 0.32 * Math.min(1, (1.3 - s.t) * 3)
+      c.beginPath()
+      c.moveTo(s.x - Math.cos(s.a) * r, s.y - Math.sin(s.a) * r)
+      c.lineTo(s.x + Math.cos(s.a) * r, s.y + Math.sin(s.a) * r)
+      this.pen(pass, 0.13, undefined, 0.1)
+    }
     for (const p of sim.puffs) {
       const k = p.t / 0.4
       const r = ((p.big ? 0.9 : 0.7) + k * (p.big ? 1.1 : 0.7)) * (p.size ?? 1)
@@ -258,7 +268,91 @@ export class Renderer {
     c.beginPath()
     c.ellipse(h.x, h.y, 0.5 * k, 1.45 * k, 0, front ? -Math.PI / 2 : Math.PI / 2, front ? Math.PI / 2 : Math.PI * 1.5)
     this.pen(pass, h.left > 0 ? 0.22 : 0.08, undefined, h.left > 0 ? HALO : 0.12)
-    if (front && h.left > 0) this.text(pass, String(h.left), h.x, h.y - 2.75, 0.7 * k, 0.5, -1, 0.07)
+    if (!front || h.left <= 0) return
+    // Times two, as often as there are pips left.
+    this.text(pass, 'X2', h.x, h.y - 3.2 - h.pulse * 0.15, 0.85 * k, 0.5, -1, 0.07)
+    for (let i = 0; i < h.left; i++) {
+      c.beginPath()
+      c.arc(h.x + (i - (h.left - 1) / 2) * 0.42, h.y - 1.95, 0.1, 0, 7)
+      this.pen(pass, 0.06, 'ink', 0.12)
+    }
+  }
+
+  /** A floating button. The arrow says which way is down from now on. */
+  private gravity(g: Switch, pass: Pass, time: number) {
+    const c = this.ctx
+    const beat = 1 + 0.05 * Math.sin(time * 6) + g.pulse * 0.25
+    c.save()
+    c.translate(g.x, g.y)
+    c.scale(beat, beat * (g.up ? -1 : 1))
+    c.beginPath()
+    c.arc(0, 0, 0.86, 0, 7)
+    this.pen(pass, 0.16, 'paper')
+    c.beginPath()
+    c.moveTo(0, -0.46)
+    c.lineTo(0, 0.44)
+    c.moveTo(-0.38, 0.08)
+    c.lineTo(0, 0.46)
+    c.lineTo(0.38, 0.08)
+    this.pen(pass, 0.22, undefined, 0.02)
+    c.restore()
+  }
+
+  /**
+   * A cage with somebody in it, origin in the middle, 2.6 x 2. The first knock snaps a bar and bites a corner off,
+   * the second tears one side away: they already lean out. The third one breaks it.
+   */
+  private cell(pass: Pass, held: number, hits: number, time: number, hangs = true) {
+    const c = this.ctx
+    const flap = hangs ? [0, 0.16, 0.5 + Math.sin(time * 16) * 0.08][Math.min(2, hits)] : 0
+    const floor = (x: number) => 1 + Math.max(0, x + 1.3) * Math.tan(flap) * 0.5
+    // What is left of the right hand side, from the top down.
+    const side: [number, number][] = hits > 1 ? [[0.35, -1], [0.05, -0.55], [0.5, -0.2], [0.1, 0.2]] : hits ? [[0.45, -1], [0.6, -0.5], [0.95, -0.62], [1.3, -0.25]] : [[1.3, -1]]
+    const right = hits > 1 ? 0.75 : 1.3
+    const outline = () => {
+      c.beginPath()
+      c.moveTo(right, floor(right))
+      c.lineTo(-1.3, 1)
+      c.lineTo(-1.3, -1)
+      for (const [x, y] of side) c.lineTo(x, y)
+    }
+    outline()
+    if (hits < 2) c.lineTo(right, floor(right))
+    if (pass !== PRINT) this.pen(pass, PEN, 'paper')
+    else {
+      c.fillStyle = PAPER
+      c.fill()
+      c.strokeStyle = INK
+      c.lineWidth = PEN
+      c.stroke()
+    }
+    const n = Math.min(4, held)
+    for (let i = 0; i < n; i++) {
+      const x = (i - (n - 1) / 2) * 0.55
+      c.save()
+      c.translate(x, floor(x) - 0.64 - (hits ? Math.abs(Math.sin(time * 9 + i * 2)) * 0.12 * hits : 0))
+      c.scale(0.8, 0.8)
+      this.walker(pass, { phase: time * (14 + hits * 5) + i * 2, air: false, mouth: 0.4 + 0.3 * Math.sin(time * 11 + i), squash: 0, halo: hits > 1 ? 0.16 : 0.03 })
+      c.restore()
+    }
+    // Whole bars, and the bent stumps of the snapped ones.
+    c.beginPath()
+    for (const [x, whole] of [[-0.65, true], [0, hits === 0], [0.65, hits === 0]] as [number, boolean][]) {
+      if (whole) {
+        c.moveTo(x, -1)
+        c.lineTo(x, floor(x))
+      } else if (x === 0) {
+        c.moveTo(x, -1)
+        c.lineTo(x - 0.1, -0.7)
+        c.lineTo(x - 0.34, -0.5)
+        c.moveTo(x, floor(x))
+        c.lineTo(x + 0.22, floor(x) - 0.3)
+      } else if (hits < 2) {
+        c.moveTo(x, -0.5)
+        c.lineTo(x, floor(x))
+      }
+    }
+    this.pen(pass, 0.12, undefined, 0.02)
   }
 
   /** Same creature, forty times the appetite. Solid black, like everything that kills. */
@@ -380,26 +474,11 @@ export class Renderer {
     c.restore()
 
     c.translate(0, -2.35)
-    c.rotate(Math.sin(time * 3) * 0.05 + kick * Math.sin(time * 40) * 0.2)
+    // Each knock leaves it hanging more crooked, and shaking harder.
+    c.rotate(Math.sin(time * (3 + q.hits * 3)) * (0.05 + q.hits * 0.03) + [0, 0.2, -0.26, 0][q.hits] + kick * Math.sin(time * 40) * 0.25)
     if (q.held) {
-      c.beginPath()
-      c.rect(-1.3, 0.3, 2.6, 2)
-      this.pen(pass, PEN, 'paper')
-      const n = Math.min(4, q.held)
-      for (let i = 0; i < n; i++) {
-        c.save()
-        c.translate((i - (n - 1) / 2) * 0.55, 1.66)
-        c.scale(0.8, 0.8)
-        this.walker(pass, { phase: time * 14 + i * 2, air: false, mouth: 0.4 + 0.3 * Math.sin(time * 11 + i), squash: 0, halo: 0.03 })
-        c.restore()
-      }
-      // One bar less for every knock.
-      c.beginPath()
-      for (const bx of [-0.65, 0, 0.65].slice(q.hits)) {
-        c.moveTo(bx, 0.3)
-        c.lineTo(bx, 2.3)
-      }
-      if (q.hits < 3) this.pen(pass, 0.11, undefined, 0.02)
+      c.translate(0, 1.3)
+      this.cell(pass, q.held, q.hits, time)
     }
     c.restore()
   }
@@ -716,22 +795,8 @@ export class Renderer {
         break
       }
       case 'cage': {
-        c.rect(-w, -h, w * 2, h * 2)
-        this.pen(pass, PEN, 'paper')
-        for (const side of [-0.45, 0.45]) {
-          c.save()
-          c.translate(side, h - 0.62)
-          c.scale(0.95 * -Math.sign(side), 0.95)
-          this.walker(pass, { phase: 1.57, air: true, mouth: 0.5, squash: 0 })
-          c.restore()
-        }
-        c.beginPath()
-        for (const bar of [-0.5, 0, 0.5]) {
-          const bend = (p.hits ?? 0) * 0.09 * (bar || 0.4)
-          c.moveTo(bar, -h)
-          c.quadraticCurveTo(bar + bend * 2, 0, bar, h)
-        }
-        this.pen(pass, 0.1)
+        c.scale(w / 1.3, h)
+        this.cell(pass, p.holds ?? 0, p.hits ?? 0, time, false)
         break
       }
       case 'wrecker':

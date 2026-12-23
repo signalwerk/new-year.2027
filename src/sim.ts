@@ -20,6 +20,10 @@ export type Mark = { id: number; x: number; y: number; pulse: number; pad: boole
 export type Lane = 0 | 1 | 2
 /** A divider: every other walker is sent up, the rest down, until the roads meet again. */
 export type Split = { from: number; to: number; y: number; up: number; down: number; ramp: number; next: Lane; /** The high road is a ceiling, walked upside down. */ flip: boolean
+  /** Nobody is sent anywhere: only a hop into a gravity button leads up, and only another one back down. */
+  gate?: boolean
+  /** Where the ceiling begins and ends, if that is not the whole stretch. */
+  roof?: [number, number]
   /** A third road runs straight on between the two. */
   mid?: boolean
   /** Only this many are sent down, everybody else goes up. */
@@ -128,13 +132,17 @@ type Bridge = { x: number; y: number; n: number; load: number; now: number }
 type Menace = { x: number; speed: number; lane: Lane; till: number }
 
 /** Whoever hops through splits in two, as long as there are splits left. */
+/** Hop into it and gravity points the way of its arrow. */
+export type Switch = { x: number; y: number; up: boolean; pulse: number }
+/** Splinters of whatever just broke. Only to look at. */
+export type Shard = { x: number; y: number; vx: number; vy: number; a: number; spin: number; t: number }
 export type Hoop = { x: number; y: number; left: number; pulse: number }
 /** Stretch of road on which the giant runs behind the crowd. */
 export type Chase = { from: number; to: number }
 
 export type Ground = { pts: Pt[]; capStart: boolean; capEnd: boolean; flip: boolean }
 export type Dot = { x: number; y: number; eaten: boolean }
-export type Stray = { x: number; y: number; joined: boolean; /** Marching towards the crowd. */ vx?: number; /** Floats at hopping height until somebody pops it. */ bubble?: boolean }
+export type Stray = { x: number; y: number; joined: boolean; /** Marching towards the crowd. */ vx?: number; /** Floats at hopping height until somebody pops it. */ bubble?: boolean; /** Stands on the ceiling. */ flip?: boolean }
 export type Puff = { x: number; y: number; t: number; big: boolean; size?: number }
 
 export type SimEvent =
@@ -142,6 +150,9 @@ export type SimEvent =
   | { type: 'relay'; first: boolean }
   | { type: 'ride'; kind: 'cart' | 'big'; on: boolean }
   | { type: 'snatch' }
+  | { type: 'knock'; hits: number }
+  | { type: 'double' }
+  | { type: 'gravity'; up: boolean }
   | { type: 'stolen'; count: number }
   | { type: 'fling' }
   | { type: 'ding' }
@@ -198,6 +209,8 @@ export class Sim {
   strays: Stray[] = []
   puffs: Puff[] = []
   hoops: Hoop[] = []
+  switches: Switch[] = []
+  shards: Shard[] = []
   chases: Chase[] = []
   splits: Split[] = []
   zones: Zone[] = []
@@ -685,7 +698,9 @@ export class Sim {
         this.emit({ type: 'ding' })
       } else if (prop.kind === 'cage') {
         prop.hits = (prop.hits ?? 0) + 1
-        this.emit({ type: 'bonk', force: 0.8 })
+        const q = prop.body.getPosition()
+        this.shatter(q.x, q.y, 2 + prop.hits * 2, 0.9)
+        this.emit({ type: 'knock', hits: prop.hits })
       } else if (prop.kind === 'box' || prop.kind === 'ball' || prop.kind === 'spinner') {
         const v = Vec2.sub(hit.w.body.getLinearVelocity(), prop.body.getLinearVelocity()).length()
         if (v > 4) this.emit({ type: 'bonk', force: Math.min(1, v / 14) })
@@ -830,6 +845,11 @@ export class Sim {
   static roadY = roadY
 
   private route(w: Walker, x: number, y: number, platform: boolean) {
+    if (w.split?.gate && w.dir < 0 && x >= w.split.to) {
+      // Still upside down and no ceiling left: gone.
+      this.doomed.add(w)
+      return
+    }
     if (w.split && x >= w.split.to) {
       w.split = null
       w.lane = 0
@@ -839,7 +859,8 @@ export class Sim {
       const s = this.splits.find((q) => x >= q.from && x < q.to)
       if (s) {
         w.split = s
-        w.lane = s.next
+        w.lane = s.gate ? 0 : s.next
+        if (s.gate) return
         s.next = s.mid ? (s.next === 1 ? 2 : s.next === 2 ? 0 : 1) : s.next ? 0 : 1
         if (s.cap !== undefined && w.lane === 0 && --s.cap <= 0) s.next = 1
         else if (s.cap !== undefined && s.cap <= 0) s.next = 1
@@ -983,8 +1004,24 @@ export class Sim {
       if (h.left > 0 && pos.x < h.x && next >= h.x && Math.abs(pos.y - h.y) < 1.3) {
         h.left--
         h.pulse = 1
-        this.recruit(next + 0.15, pos.y, vel.y - 1.5, w)
+        // One goes in, two come out: the new one flies a little higher, so both can be seen.
+        this.recruit(next + 0.15, pos.y - 0.45, vel.y - 3, w, true)
+        this.emit({ type: 'double' })
+        if (h.left === 0) {
+          this.shatter(h.x, h.y, 9, 1.2)
+          this.emit({ type: 'crack' })
+        }
       }
+    }
+
+    for (const g of this.switches) {
+      if (!w.split?.gate || w.lane !== (g.up ? 0 : 1) || w.grounded || Math.abs(pos.x - g.x) > 0.95 || Math.abs(pos.y - g.y) > 1.25) continue
+      w.lane = g.up ? 1 : 0
+      w.dir = g.up ? -1 : 1
+      w.jumpT = 0.1
+      w.air = T.COYOTE
+      if (g.pulse < 0.5) this.emit({ type: 'gravity', up: g.up })
+      g.pulse = 1
     }
 
     if (this.appetite > 0 && this.giant > -1 && pos.x < this.camX + this.giant) {
@@ -1007,9 +1044,15 @@ export class Sim {
       }
     }
     for (const s of this.strays) {
-      if (!s.joined && Math.abs(s.x - pos.x) < 0.95 && Math.abs(s.y - T.RADIUS - pos.y) < 1.1) {
+      if (!s.joined && Math.abs(s.x - pos.x) < 0.95 && Math.abs(s.y + (s.flip ? T.RADIUS : -T.RADIUS) - pos.y) < 1.1) {
         s.joined = true
-        this.recruit(s.x, s.y - T.RADIUS, -5)
+        const mate = this.recruit(s.x, s.y + (s.flip ? T.RADIUS : -T.RADIUS), w.split?.flip ? -5 * w.dir : -5)
+        if (mate && w.split?.flip) {
+          // Whoever picks it up decides which way is down.
+          mate.lane = w.lane
+          mate.dir = w.dir
+          mate.turn = w.turn
+        }
         if (s.bubble) this.emit({ type: 'pop' })
       }
     }
@@ -1147,8 +1190,10 @@ export class Sim {
         q.hits++
         p.snap = 1
         w.body.setLinearVelocity(new Vec2(this.pace, 2))
-        this.puffs.push({ x: o.x, y: at.y, t: 0, big: false })
-        this.emit({ type: 'bonk', force: 1 })
+        this.puffs.push({ x: o.x, y: at.y, t: 0, big: true })
+        this.shatter(at.x, at.y - 0.6, 3 + q.hits * 3, 1)
+        this.shake = Math.min(1, this.shake + 0.3)
+        this.emit({ type: 'knock', hits: q.hits })
       }
       if (q.hits >= 3) {
         const n = q.held
@@ -1200,7 +1245,7 @@ export class Sim {
   }
 
   /** Split off from a parent, the newcomer finishes the same jump; otherwise it hops in on its own. */
-  private recruit(x: number, y: number, vy = -9, parent?: Walker, quiet = false) {
+  private recruit(x: number, y: number, vy = -9, parent?: Walker, quiet = false): Walker | undefined {
     if (this.walkers.length >= T.MAX_CROWD) {
       this.steps += 100
       return
@@ -1219,6 +1264,14 @@ export class Sim {
     }
     if (!quiet) this.puffs.push({ x, y, t: 0, big: false })
     this.emit({ type: 'join' })
+    return w
+  }
+
+  private shatter(x: number, y: number, count: number, spread: number) {
+    for (let i = 0; i < count; i++) {
+      const a = this.rnd() * Math.PI * 2
+      this.shards.push({ x: x + Math.cos(a) * spread, y: y + Math.sin(a) * spread * 0.8, vx: this.pace + Math.cos(a) * 5, vy: Math.sin(a) * 5 - 5, a, spin: (this.rnd() - 0.5) * 18, t: 0 })
+    }
   }
 
   private kill(w: Walker) {
@@ -1586,6 +1639,16 @@ export class Sim {
     this.dots = this.dots.filter((d) => !d.eaten && d.x > edge)
     this.strays = this.strays.filter((s) => !s.joined && s.x > edge)
     for (const h of this.hoops) h.pulse *= Math.exp(-dt * 7)
+    for (const g of this.switches) g.pulse *= Math.exp(-dt * 6)
+    this.switches = this.switches.filter((g) => g.x > edge)
+    for (const s of this.shards) {
+      s.t += dt
+      s.vy += T.GRAVITY * 0.7 * dt
+      s.x += s.vx * dt
+      s.y += s.vy * dt
+      s.a += s.spin * dt
+    }
+    this.shards = this.shards.filter((s) => s.t < 1.3)
     this.hoops = this.hoops.filter((h) => h.x > edge && (h.left > 0 || h.pulse > 0.05))
     this.chases = this.chases.filter((c) => c.to > this.camX)
     this.splits = this.splits.filter((s) => s.to > edge)

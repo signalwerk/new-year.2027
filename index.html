@@ -12,7 +12,13 @@
   </head>
   <body>
     <canvas id="game" role="img" aria-label="Single File. Press space or tap to make the procession hop."></canvas>
-    <button id="mute" type="button" aria-label="Mute sound" aria-pressed="false">
+    <button id="pause" class="round" type="button" aria-label="Pause" aria-pressed="false" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path class="off" d="M8 5.5v13M16 5.5v13" />
+        <path class="on" d="M8.5 5.5v13l10-6.5Z" fill="currentColor" stroke-width="3" />
+      </svg>
+    </button>
+    <button id="mute" class="round" type="button" aria-label="Mute sound" aria-pressed="false">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M3 9.5v5h4l5 4.5V5L7 9.5Z" />
         <path class="on" d="M16.5 9a4.5 4.5 0 0 1 0 6M19.5 6a9 9 0 0 1 0 12" />

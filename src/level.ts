@@ -126,7 +126,7 @@ export class Level {
    */
   divide(
     len: number,
-    o: { up: number; down: number; ramp: number; flip?: boolean; mid?: boolean; cap?: number; bend?: (x: number) => number },
+    o: { up: number; down: number; ramp: number; flip?: boolean; mid?: boolean; cap?: number; bend?: (x: number) => number; gate?: boolean; roof?: [number, number] },
     holes: Partial<Record<Lane, [number, number][]>>,
   ) {
     this.flush(false)
@@ -137,7 +137,7 @@ export class Level {
     const split: Split = { ...o, from: x0, to: x0 + len, y, next: o.cap || this.sim.rnd() < 0.5 ? 0 : 1, flip, holes: { 0: at(0), 1: at(1), 2: at(2) } }
     for (const lane of (o.mid ? [1, 2, 0] : [1, 0]) as Lane[]) {
       const roof = flip && lane === 1
-      let from = roof ? x0 + this.p * 0.2 : x0
+      let from = roof ? (o.roof?.[0] ?? x0 + this.p * 0.2) : x0
       let start = roof
       const lay = (to: number, end: boolean) => {
         // Straight lines between the corners, small steps where the road is wavy.
@@ -151,7 +151,7 @@ export class Level {
         from = b
         start = true
       }
-      lay(roof ? x0 + len + 1 : x0 + len, roof)
+      lay(roof ? (o.roof?.[1] ?? x0 + len + 1) : x0 + len, roof)
     }
     this.sim.splits.push(split)
     this.x = x0 + len
@@ -193,8 +193,8 @@ export class Level {
     this.cue(x)
     if (count) this.arc(x, y, count)
   }
-  friends(x: number, y: number, count: number) {
-    for (let i = 0; i < count; i++) this.sim.strays.push({ x: x + i * 1.05, y, joined: false })
+  friends(x: number, y: number, count: number, flip = false) {
+    for (let i = 0; i < count; i++) this.sim.strays.push({ x: x + i * 1.05, y, joined: false, flip })
   }
   /** A friend in a bubble, right where a hop peaks. */
   bubble(x: number, y: number) {
@@ -604,47 +604,50 @@ const SCENES: Scene[] = [
     },
   },
   {
-    // Every other walker falls up and marches on along the ceiling. Everyone still hops on the same tap.
-    name: 'mirror', from: 0, weight: 3, mood: 'risk',
+    // Hop into the button and gravity turns: up there is a ceiling full of friends. It ends in mid-air, though,
+    // and only a hop into the second button brings everybody back down. Whoever misses the first one stays below.
+    name: 'mirror', from: 0, weight: 3, mood: 'gain',
     build(l) {
       l.flat(1.5)
       const x0 = l.x
-      const o = { up: 6.8, down: 0, ramp: 0.01, flip: true }
-      const roof = l.y - o.up
-      const beat = l.p * (1.28 - 0.2 * l.d)
-      const n = l.n(3, 4 + Math.round(l.d * 2))
+      const up = 6.8
+      const roof = l.y - up
+      const beat = l.p * (1.5 - 0.2 * l.d)
+      const n = l.n(2, 3 + Math.round(l.d))
       const holes: Holes = { 0: [], 1: [] }
       const span = l.p * (0.3 + 0.18 * l.d)
-      const block = (lane: Lane, x: number, late: boolean) => {
-        const hole = l.r(0, 1) < 0.35
-        const n = l.d > 0.35 ? l.n(2, 3) : l.n(1, 2)
-        const w = hole ? span * l.r(0.75, 1) : n * 0.85
-        const at = late ? x + span - w : x
-        if (hole) holes[lane]!.push([at - x0, at - x0 + w])
-        else if (lane === 0) l.sim.addSpikes(at, l.y, n, 0.85, 1).lane = 0
+
+      const first = x0 + l.p * 0.9
+      l.sim.switches.push({ x: first, y: l.y - 3.5, up: true, pulse: 0 })
+      l.hop(first - l.p * 0.4, l.y, 2)
+
+      let take = first + l.p * 1.15
+      l.friends(take - l.p * 0.42, roof, 2, true)
+      for (let i = 0; i < n; i++) {
+        const x = take + (l.p * l.air()) / 2 - span / 2
+        l.cue(take)
+        l.arc(take, roof, 3, T.JUMP, 1, -1)
+        const size = l.d > 0.35 ? l.n(2, 3) : l.n(1, 2)
+        if (l.r(0, 1) < 0.4) holes[1]!.push([x - x0, x + span - x0])
         else {
-          const teeth = l.sim.addTeeth(at, roof + 1, n)
+          const teeth = l.sim.addTeeth(x + span / 2 - size * 0.42, roof + 1, size)
           teeth.lane = 1
           teeth.rooted = true
         }
+        // Down here nothing is given away, but it is quieter.
+        if (l.r(0, 1) < 0.4 + 0.3 * l.d) l.sim.addSpikes(x + span / 2 - 0.42, l.y, 1, 0.85, 1).lane = 0
+        l.friends(take + l.p * l.air() + 0.3, roof, i === n - 1 ? 3 : 2, true)
+        take += beat
       }
-      for (let i = 0; i < n; i++) {
-        const x = x0 + l.p * 1.35 + i * beat
-        const a: Lane = i % 2 ? 0 : 1
-        const take = l.over(x, span)
-        l.cue(take)
-        block(a, x, false)
-        if (l.r(0, 1) < 0.5 + 0.3 * l.d) block(a ? 0 : 1, x, true)
-        // Right between the roads: either half can reach it.
-        if (l.r(0, 1) < 0.4) l.sim.strays.push({ x: take + l.p * 0.4, y: l.y - 2.9, joined: false, bubble: true })
-        else {
-          l.arc(take, l.y, 2)
-          l.arc(take, roof, 2, T.JUMP, 1, -1)
-        }
-      }
-      l.divide(l.p * 1.35 + (n - 1) * beat + l.p * 0.8, o, holes)
-      l.wide(x0, 0.95)
-      l.flat(l.p * 1.2)
+
+      const last = take + l.p * 0.5
+      l.sim.switches.push({ x: last, y: roof + 3.5, up: false, pulse: 0 })
+      l.cue(last - l.p * 0.4)
+      l.arc(last - l.p * 0.4, roof, 2, T.JUMP, 1, -1)
+      const edge = last - l.p * 0.14
+      l.divide(edge + l.p * 1.25 - x0, { up, down: 0, ramp: 0.01, flip: true, gate: true, roof: [first + l.p * 0.05, edge] }, holes)
+      l.wide(x0, 0.92)
+      l.flat(1)
     },
   },
   {

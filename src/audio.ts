@@ -146,6 +146,18 @@ export class Band {
         })
         if (e.kind === 'cart') this.hiss(5200, t, 0.12, 0.3)
         break
+      case 'knock':
+        // Wood gives way: every hit cracks louder and higher.
+        this.tone('square', 150 + e.hits * 70, 80, t, 0.1, 0.2)
+        this.hiss(1500 + e.hits * 900, t, 0.06 + e.hits * 0.03, 0.35 + e.hits * 0.1)
+        break
+      case 'double':
+        this.tone('triangle', 660, 660, t, 0.07, 0.25)
+        this.tone('triangle', 990, 990, t + 0.06, 0.1, 0.25)
+        break
+      case 'gravity':
+        this.tone('sine', e.up ? 260 : 1100, e.up ? 1100 : 260, t, 0.28, 0.35)
+        break
       case 'snatch':
         this.tone('sawtooth', 900, 1500, t, 0.12, 0.16)
         this.tone('sawtooth', 1500, 700, t + 0.12, 0.26, 0.16)

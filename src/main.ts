@@ -6,6 +6,7 @@ import type { SimEvent } from './sim.ts'
 import { DT } from './tuning.ts'
 
 const canvas = document.querySelector<HTMLCanvasElement>('#game')!
+const pauseButton = document.querySelector<HTMLButtonElement>('#pause')!
 const muteButton = document.querySelector<HTMLButtonElement>('#mute')!
 const news = document.querySelector<HTMLElement>('#news')!
 
@@ -84,7 +85,7 @@ window.addEventListener('keydown', (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return
   if (e.code === 'KeyM' && !e.repeat) return toggleMute()
   if ((e.code === 'KeyP' || e.code === 'Escape') && !e.repeat) return pause(!paused)
-  if (!KEYS.has(e.code) || e.target === muteButton) return
+  if (!KEYS.has(e.code) || e.target === muteButton || e.target === pauseButton) return
   e.preventDefault()
   if (!e.repeat) press()
 })
@@ -98,6 +99,12 @@ document.addEventListener('visibilitychange', () => {
     pause(true)
     band.sleep()
   }
+})
+
+pauseButton.addEventListener('click', () => {
+  band.unlock()
+  pause(!paused)
+  pauseButton.blur()
 })
 
 function toggleMute() {
@@ -137,6 +144,14 @@ function frame(now: number) {
     }
   }
   band.march(sim.phase === 'play' && !paused, sim.walkers.length, sim.pace)
+
+  // Only there while there is something to pause.
+  if (pauseButton.hidden !== (sim.phase !== 'play')) pauseButton.hidden = sim.phase !== 'play'
+  const pressed = String(paused)
+  if (pauseButton.getAttribute('aria-pressed') !== pressed) {
+    pauseButton.setAttribute('aria-pressed', pressed)
+    pauseButton.setAttribute('aria-label', paused ? 'Resume' : 'Pause')
+  }
 
   // Teach by nudging: only until the player has done it once or twice.
   const hint = sim.phase === 'play' && sim.distance < 90 && hops < 3

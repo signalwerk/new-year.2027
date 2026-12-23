@@ -23,7 +23,7 @@ html, body {
   -webkit-tap-highlight-color: transparent;
   cursor: pointer;
 }
-#mute {
+.round {
   position: fixed;
   top: calc(env(safe-area-inset-top, 0px) + 12px);
   right: calc(env(safe-area-inset-right, 0px) + 12px);
@@ -38,8 +38,11 @@ html, body {
   cursor: pointer;
   touch-action: manipulation;
 }
-#mute:focus-visible { outline: 3px solid #1c1b19; outline-offset: -6px; }
-#mute svg { display: block; width: 100%; height: 100%; }
+.round[hidden] { display: none; }
+#pause { right: calc(env(safe-area-inset-right, 0px) + 66px); }
+#pause[aria-pressed='true'] .off, #pause[aria-pressed='false'] .on { display: none; }
+.round:focus-visible { outline: 3px solid #1c1b19; outline-offset: -6px; }
+.round svg { display: block; width: 100%; height: 100%; }
 #mute[aria-pressed='true'] .on, #mute[aria-pressed='false'] .off { display: none; }
 #news {
   position: absolute;
