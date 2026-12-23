@@ -31,7 +31,7 @@ export const START_CROWD = 7
 export const MAX_CROWD = 36
 export const DOTS_PER_WALKER = 10
 /** The further back, the less exactly a follower copies the hop: up to this many seconds early or late. */
-export const SLOPPY = 0.18
+export const SLOPPY = 0.23
 /** Place in the queue from which it does not get any worse. */
 export const SLOPPY_FROM = 24
 /** A big crowd really is a longer one: this much road more, at most. */
@@ -40,9 +40,9 @@ export const STRETCH = 6
 const PACE_MIN = 7
 const PACE_GAIN = 4.8
 /** On top of that the pace never quite stops rising. */
-const PACE_CREEP = 1 / 900
+const PACE_CREEP = 1 / 500
 
 const ramp = (distance: number, scale: number) => 1 - Math.exp(-Math.max(0, distance) / scale)
 /** 0 at the start, creeping towards 1. The road gets mean long before it gets fast. */
-export const difficulty = (distance: number) => ramp(distance, 85)
-export const paceAt = (distance: number) => PACE_MIN + PACE_GAIN * ramp(distance, 280) + Math.max(0, distance) * PACE_CREEP
+export const difficulty = (distance: number) => ramp(distance, 65)
+export const paceAt = (distance: number) => PACE_MIN + PACE_GAIN * ramp(distance, 200) + Math.max(0, distance) * PACE_CREEP

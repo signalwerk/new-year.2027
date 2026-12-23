@@ -1,4 +1,4 @@
-import type { Lane, Pt, Sim } from './sim.ts'
+import type { Lane, Pt, Sim, Split } from './sim.ts'
 import * as T from './tuning.ts'
 
 /**
@@ -6,7 +6,15 @@ import * as T from './tuning.ts'
  * Visual grammar: outlined things are toys (push, ride, topple them), solid black kills.
  * Widths are expressed in seconds of marching, so scenes stay fair as the pace rises.
  */
+type Holes = Partial<Record<Lane, [number, number][]>>
 type Scene = { name: string; from: number; weight: number; /** Mostly wins or mostly costs walkers. */ mood?: 'gain' | 'risk'; build: (l: Level) => void }
+
+/** Height of one of the roads of a divider at x. */
+export function roadY(s: Split, lane: Lane, x: number) {
+  if (s.flip && lane) return s.y - s.up
+  const k = Math.min(1, Math.max(0, Math.min(x - s.from, s.to - x) / s.ramp))
+  return s.y + (lane === 1 ? -s.up : lane === 2 ? 0 : s.down + (s.bend?.(x) ?? 0)) * k
+}
 
 export class Level {
   /** Where the next piece of ground starts. */
@@ -31,7 +39,7 @@ export class Level {
 
   begin() {
     this.started = true
-    this.script = ['pit', 'grunts', 'bubbles', 'divider', 'roller', 'catapult', 'traps', 'tower', 'snapper', 'gates', 'bomb', 'mirror', 'charge', 'hoop']
+    this.script = ['pit', 'grunts', 'cart', 'bubbles', 'thief', 'roller', 'trident', 'traps', 'big', 'tower', 'moon', 'catapult', 'charge', 'gates', 'bomb', 'mirror', 'snapper', 'hoop']
   }
 
   fill() {
@@ -113,30 +121,39 @@ export class Level {
     this.capStart = true
   }
   /**
-   * The road splits in two and meets again after `len`. Holes are [from, to], measured from the split.
+   * The road splits in two (three with `mid`) and meets again after `len`. Holes are [from, to], measured from the split.
    * With `flip` the high road is a ceiling: those sent there fall up, and back down at the end.
    */
-  divide(len: number, o: { up: number; down: number; ramp: number; flip?: boolean }, holes: Record<Lane, [number, number][]>) {
+  divide(
+    len: number,
+    o: { up: number; down: number; ramp: number; flip?: boolean; mid?: boolean; cap?: number; bend?: (x: number) => number },
+    holes: Partial<Record<Lane, [number, number][]>>,
+  ) {
     this.flush(false)
     const x0 = this.x
     const y = this.y
     const flip = o.flip ?? false
-    for (const lane of [1, 0] as Lane[]) {
-      const level = y + (lane ? -o.up : o.down)
+    const at = (lane: Lane) => (holes[lane] ?? []).map(([a, b]): [number, number] => [x0 + a, x0 + b]).sort((a, b) => a[0] - b[0])
+    const split: Split = { ...o, from: x0, to: x0 + len, y, next: o.cap || this.sim.rnd() < 0.5 ? 0 : 1, flip, holes: { 0: at(0), 1: at(1), 2: at(2) } }
+    for (const lane of (o.mid ? [1, 2, 0] : [1, 0]) as Lane[]) {
       const roof = flip && lane === 1
-      let pts: Pt[] = roof ? [{ x: x0 + this.p * 0.2, y: level }] : [{ x: x0, y }, { x: x0 + o.ramp, y: level }]
+      let from = roof ? x0 + this.p * 0.2 : x0
       let start = roof
-      for (const [a, b] of holes[lane]) {
-        pts.push({ x: x0 + a, y: level })
-        this.sim.addGround(pts, start, true, lane, roof)
-        pts = [{ x: x0 + b, y: level }]
+      const lay = (to: number, end: boolean) => {
+        // Straight lines between the corners, small steps where the road is wavy.
+        const xs = [from, to]
+        if (!roof) for (const c of [x0 + o.ramp, x0 + len - o.ramp]) if (c > from && c < to) xs.push(c)
+        if (o.bend && lane === 0) for (let x = from + 0.5; x < to - 0.2; x += 0.5) xs.push(x)
+        this.sim.addGround(xs.sort((a, b) => a - b).map((x) => ({ x, y: roadY(split, lane, x) })), start, end, lane, roof)
+      }
+      for (const [a, b] of split.holes![lane]) {
+        lay(a, true)
+        from = b
         start = true
       }
-      if (roof) pts.push({ x: x0 + len + 1, y: level })
-      else pts.push({ x: x0 + len - o.ramp, y: level }, { x: x0 + len, y })
-      this.sim.addGround(pts, start, roof, lane, roof)
+      lay(roof ? x0 + len + 1 : x0 + len, roof)
     }
-    this.sim.splits.push({ from: x0, to: x0 + len, y, up: o.up, down: o.down, ramp: o.ramp, next: this.sim.rnd() < 0.5 ? 0 : 1, flip })
+    this.sim.splits.push(split)
     this.x = x0 + len
     this.base.push({ x: this.x, y })
     this.open = [{ x: this.x, y }]
@@ -198,6 +215,21 @@ export class Level {
   roller(x: number, y: number, speed: number, r = 0.7) {
     this.cue(x - this.p * 0.56)
     return this.sim.addRoller(x + this.lag(speed), y, speed, r)
+  }
+  /** Something to hop on one of several roads. All of it fits into `span`, so one tap can answer for every road. */
+  block(lane: Lane, y: number, x: number, span: number, late: boolean, holes: Holes, x0: number) {
+    const pick = this.r(0, 1)
+    const n = this.d > 0.35 ? this.n(2, 3) : this.n(1, 2)
+    const w = pick < 0.34 ? span * this.r(0.75, 1) : pick > 0.88 ? 1.6 : n * 0.85
+    const at = late ? x + span - w : x
+    if (pick < 0.34) {
+      holes[lane]!.push([at - x0, at - x0 + w])
+      // Only on the lowest road: from a higher one it would hang down onto the next.
+      if (lane === 0 && this.d > 0.12 && pick < 0.16) this.sim.addSnapper(at + w / 2, y).lane = lane
+    } else if (pick < 0.54) this.sim.addSpikes(at, y, n, 0.85, 1).lane = lane
+    else if (pick < 0.72) this.sim.addTrap(at, y, n).lane = lane
+    else if (pick < 0.88) for (let k = 0; k < 2; k++) this.grunt(x + 0.4 + k * 1.2, y, 0.3).lane = lane
+    else this.sim.addSaw(at + 0.8, y, 0.35, 2.4).lane = lane
   }
   /** Road that a bomb can blow holes into, over a pit. */
   slabs(n: number, w = 1.5) {
@@ -294,26 +326,17 @@ const SCENES: Scene[] = [
   {
     // Every other walker goes up, the rest go down, and one button hops both.
     // Beats: the same on both roads, only on one, a little apart, or teeth that forbid hopping at all.
-    name: 'divider', from: 0, weight: 3, mood: 'risk',
+    name: 'divider', from: 0, weight: 2, mood: 'risk',
     build(l) {
       l.flat(2)
       const o = { up: 2.6, down: 2.6, ramp: 5 }
       const beat = l.p * (1.28 - 0.2 * l.d)
       const n = l.n(3, 4 + Math.round(l.d * 2))
       const x0 = l.x
-      const roads = { 1: l.y - o.up, 0: l.y + o.down }
-      const holes: Record<Lane, [number, number][]> = { 0: [], 1: [] }
+      const roads = [l.y + o.down, l.y - o.up]
+      const holes: Holes = { 0: [], 1: [] }
       // Everything one hop has to clear, on both roads together.
       const span = l.p * (0.32 + 0.2 * l.d)
-      const block = (lane: Lane, x: number, late: boolean) => {
-        const pick = l.r(0, 1)
-        const w = pick < 0.36 ? span * l.r(0.75, 1) : (l.d > 0.35 ? l.n(2, 3) : l.n(1, 2)) * 0.85
-        const at = late ? x + span - w : x
-        if (pick < 0.36) holes[lane].push([at - x0, at - x0 + w])
-        else if (pick < 0.58) l.sim.addSpikes(at, roads[lane], Math.round(w / 0.85), 0.85, 1).lane = lane
-        else if (pick < 0.78) l.sim.addTrap(at, roads[lane], Math.round(w / 0.85)).lane = lane
-        else for (let k = 0; k < 2; k++) l.grunt(x + 0.4 + k * 1.2, roads[lane], 0.3).lane = lane
-      }
       let hushed = false
       for (let i = 0; i < n; i++) {
         const x = x0 + o.ramp + l.p * 0.5 + i * beat
@@ -330,8 +353,8 @@ const SCENES: Scene[] = [
         hushed = false
         const take = l.over(x, span)
         l.hop(take, roads[a])
-        block(a, x, false)
-        if (kind < 0.65) block(b, x, true)
+        l.block(a, roads[a], x, span, false, holes, x0)
+        if (kind < 0.65) l.block(b, roads[b], x, span, true, holes, x0)
         else if (kind < 0.8) l.bubble(take + l.p * 0.4, roads[b])
         else l.arc(take, roads[b], 3)
       }
@@ -339,6 +362,169 @@ const SCENES: Scene[] = [
       l.wide(x0, 0.92)
       l.row(l.x + 0.5, l.y, 4)
       l.flat(1)
+    },
+  },
+  {
+    // Three roads, three front-runners, one button.
+    name: 'trident', from: 0, weight: 3.2, mood: 'risk',
+    build(l) {
+      l.flat(1.5)
+      const o = { up: 4.3, down: 4.3, ramp: 7, mid: true }
+      const x0 = l.x
+      const roads = [l.y + o.down, l.y - o.up, l.y]
+      const holes: Holes = { 0: [], 1: [], 2: [] }
+      const beat = l.p * (1.4 - 0.2 * l.d)
+      const n = l.n(3, 4 + Math.round(l.d * 2))
+      const span = l.p * (0.34 + 0.18 * l.d)
+      let free = l.n(0, 2)
+      for (let i = 0; i < n; i++) {
+        const x = x0 + o.ramp + l.p * 0.5 + i * beat
+        const take = l.over(x, span)
+        l.cue(take)
+        // One of the three has friends in the air, the others have trouble under their feet.
+        free = (free + l.n(1, 2)) % 3
+        for (const lane of [0, 1, 2] as Lane[]) {
+          if (lane !== free) l.block(lane, roads[lane], x, span, lane === 0, holes, x0)
+          else if (i % 2 === 0) l.bubble(take + l.p * 0.4, roads[lane])
+          else if (i > 1 || l.d > 0.3) l.block(lane, roads[lane], x, span, true, holes, x0)
+          else l.arc(take, roads[lane], 3)
+        }
+      }
+      l.divide(o.ramp * 2 + l.p * 0.5 + (n - 1) * beat + l.p * 0.85, o, holes)
+      l.wide(x0, 0.72)
+      l.row(l.x + 0.5, l.y, 4)
+      l.flat(1)
+    },
+  },
+  {
+    // Six of them take the cart. It hops as one, over the holes in a wavy track, and falls as one.
+    name: 'cart', from: 0, weight: 3.2, mood: 'risk',
+    build(l) {
+      l.flat(2)
+      const x0 = l.x
+      const ramp = 5
+      const from = x0 + ramp + 0.6
+      const beat = l.p * (1.42 - 0.2 * l.d)
+      const n = l.n(3, 5)
+      const span = l.p * (0.4 + 0.14 * l.d)
+      const wave = l.r(0.35, 0.65)
+      const o = { up: 2.8, down: 3.2, ramp, cap: 6, bend: (x: number) => (x < from ? 0 : wave * Math.sin(((x - from) / beat) * Math.PI)) }
+      const high = l.y - o.up
+      const low = (x: number) => l.y + o.down + o.bend(x)
+      const holes: Holes = { 0: [], 1: [] }
+      const first = from + l.p * 1.25
+      for (let i = 0; i < n; i++) {
+        const x = first + i * beat
+        const take = l.over(x, span)
+        l.hop(take, low(take), 4)
+        holes[0]!.push([x - x0, x + span * l.r(0.8, 1) - x0])
+        if (l.r(0, 1) < 0.8) l.block(1, high, x, span, true, holes, x0)
+        else l.bubble(take + l.p * 0.4, high)
+        // Whoever stands on the rails gets run over.
+        if (i && l.r(0, 1) < 0.5) l.sim.addGrunt(x - beat * 0.42, low(x - beat * 0.42), 0, l.r(0, 1) < 0.5).lane = 0
+      }
+      const to = first + (n - 1) * beat + l.p * 0.95
+      l.sim.addRide('cart', from, to, 6)
+      l.divide(to - x0 + ramp + 1.5, o, holes)
+      l.wide(x0, 0.8)
+      l.flat(1)
+    },
+  },
+  {
+    // Half of them become one big walker. It flattens everything black, but it cannot walk on air.
+    name: 'big', from: 0, weight: 3, mood: 'risk',
+    build(l) {
+      l.flat(1.5)
+      const x0 = l.x
+      const o = { up: 3, down: 3.4, ramp: 5.5, cap: 9 }
+      const from = x0 + o.ramp + l.p * 0.25
+      const beat = l.p * (1.6 - 0.2 * l.d)
+      const n = l.n(3, 4)
+      const span = l.p * (0.38 + 0.14 * l.d)
+      const high = l.y - o.up
+      const low = l.y + o.down
+      const holes: Holes = { 0: [], 1: [] }
+      const first = from + l.p * 1.6
+      const prey = (x: number, room: number) => {
+        const pick = l.r(0, 1)
+        if (pick < 0.4) for (let k = 0; k * 0.85 < room; k++) l.sim.addSpikes(x + k * 0.85, low, 1, 0.85, 1).lane = 0
+        else for (let k = 0; k * 1.1 < room; k++) l.sim.addGrunt(x + k * 1.1, low, 0, pick > 0.75).lane = 0
+      }
+      prey(from + l.p * 0.45, l.p * 0.45)
+      for (let i = 0; i < n; i++) {
+        const x = first + i * beat
+        const take = l.over(x, span)
+        l.hop(take, low, 4)
+        holes[0]!.push([x - x0, x + span - x0])
+        if (l.r(0, 1) < 0.8) l.block(1, high, x, span, false, holes, x0)
+        else l.bubble(take + l.p * 0.4, high)
+        if (i < n - 1) prey(x + span + l.p * 0.3, beat - span - l.p * 0.75)
+      }
+      const to = first + (n - 1) * beat + l.p * 1
+      l.sim.addRide('big', from, to, 9)
+      l.divide(to - x0 + o.ramp + 1.5, o, holes)
+      l.wide(x0, 0.8)
+      l.flat(1)
+    },
+  },
+  {
+    // Hardly any weight on the high road: the same tap is one long flight up there and two short hops down here.
+    name: 'moon', from: 0, weight: 3, mood: 'risk',
+    build(l) {
+      l.flat(1.5)
+      const x0 = l.x
+      const o = { up: 2.6, down: 3, ramp: 5 }
+      const high = l.y - o.up
+      const low = l.y + o.down
+      const holes: Holes = { 0: [], 1: [] }
+      const float = l.air(0, T.JUMP, T.FLOAT)
+      const beat = l.p * 1.06
+      const n = l.n(2, 3 + Math.round(l.d))
+      const span = l.p * (0.32 + 0.16 * l.d)
+      const wide = l.p * (0.98 + 0.2 * l.d)
+      const first = x0 + o.ramp + l.p * 0.7
+      for (let i = 0; i < n; i++) {
+        const take = first + i * beat * 2
+        const under = take + (l.p * l.air()) / 2 - span / 2
+        l.cue(take)
+        l.cue(take + beat)
+        const mid = take + (l.p * float) / 2
+        holes[1]!.push([mid - wide / 2 - x0, mid + wide / 2 - x0])
+        l.arc(take, high, 7, T.JUMP, T.FLOAT)
+        l.sim.strays.push({ x: mid, y: high - 5.4, joined: false, bubble: true })
+        l.block(0, low, under, span, false, holes, x0)
+        if (l.r(0, 1) < 0.75) l.block(0, low, under + beat, span, true, holes, x0)
+        else l.bubble(take + beat + l.p * 0.4, low)
+      }
+      const end = first + n * beat * 2 + l.p * 0.1
+      l.divide(end - x0 + o.ramp, o, holes)
+      l.sim.zones.push({ from: x0 + o.ramp, to: end, y: high, lane: 1 })
+      l.wide(x0, 0.7)
+      l.flat(l.p * 0.3)
+    },
+  },
+  {
+    // A black bird carries some of them off. Three knocks from below and they are free, with two strangers on top.
+    name: 'thief', from: 0, weight: 3, mood: 'risk',
+    build(l) {
+      l.flat(l.p * 0.4)
+      const x0 = l.x
+      const dips: number[] = []
+      let x = x0 + l.p * 2.9
+      const n = 4
+      for (let i = 0; i < n; i++) {
+        dips.push(x)
+        l.hop(x - l.p * 0.4, l.y, 3)
+        // The same hop often has to clear something as well.
+        if (l.r(0, 1) < 0.5 + 0.4 * l.d) {
+          const w = l.d > 0.4 ? 3 : 2
+          l.sim.addSpikes(x - w * 0.42, l.y, w, 0.85, 1)
+        }
+        x += l.p * (1.45 - 0.2 * l.d)
+      }
+      l.sim.addThief(x0, l.y, dips)
+      l.flat(x - x0 + l.p * 0.2)
+      l.wide(x0, 0.76)
     },
   },
   {
@@ -427,14 +613,14 @@ const SCENES: Scene[] = [
       const roof = l.y - o.up
       const beat = l.p * (1.28 - 0.2 * l.d)
       const n = l.n(3, 4 + Math.round(l.d * 2))
-      const holes: Record<Lane, [number, number][]> = { 0: [], 1: [] }
+      const holes: Holes = { 0: [], 1: [] }
       const span = l.p * (0.3 + 0.18 * l.d)
       const block = (lane: Lane, x: number, late: boolean) => {
         const hole = l.r(0, 1) < 0.35
         const n = l.d > 0.35 ? l.n(2, 3) : l.n(1, 2)
         const w = hole ? span * l.r(0.75, 1) : n * 0.85
         const at = late ? x + span - w : x
-        if (hole) holes[lane].push([at - x0, at - x0 + w])
+        if (hole) holes[lane]!.push([at - x0, at - x0 + w])
         else if (lane === 0) l.sim.addSpikes(at, l.y, n, 0.85, 1).lane = 0
         else {
           const teeth = l.sim.addTeeth(at, roof + 1, n)

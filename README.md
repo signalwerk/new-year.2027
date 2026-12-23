@@ -23,6 +23,10 @@ behind hops when they reach them. There is one hop, always the same height: timi
 - **The hop is passed on.** When the danger goes down the line one by one, a tap belongs to the next one still standing,
   and runs back through the crowd faster than the danger does. Even the very last one can be saved. If the front-runner
   is caught just after the tap, its hop is handed to the one behind.
+- On the way the crowd is split up in different ways. Three roads mean three front-runners. Six take the mine cart, which hops
+  as one and falls as one. Half of them can merge into one big walker that flattens everything black but cannot walk on air.
+  On the moon road the same tap is one long flight.
+- A black bird carries some of them off in a cage. Hop when it dips: three knocks set them free.
 - Ten dots make a new walker. Strays, friends in bubbles and oncoming processions join when touched.
 - Hop through a hoop and you split in two. Knock a cage three times to free who is inside.
 - Bombs light on the first touch and take the road with them. Saws show their reach. When the giant comes, don't dawdle.

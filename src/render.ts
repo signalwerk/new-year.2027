@@ -1,5 +1,6 @@
 import { layout } from './glyphs.ts'
-import type { Hoop, Mark, Prop, Sim, Split, Stray, Walker, Zone } from './sim.ts'
+import { roadY } from './level.ts'
+import type { Hoop, Mark, Prop, Ride, Sim, Split, Stray, Walker, Zone } from './sim.ts'
 import { TRAP_DELAY } from './sim.ts'
 import { DOTS_PER_WALKER, RADIUS } from './tuning.ts'
 
@@ -188,6 +189,7 @@ export class Renderer {
     for (const z of sim.zones) if (z.from < x1 && z.to > x0) this.zone(z, pass, sim.time)
     for (const s of sim.splits) if (s.from < x1) this.divider(s, pass)
     for (const p of sim.props) if (p.right > x0 - 4 && p.px - p.w < x1 + 4) this.prop(p, alpha, pass, camY, sim.time)
+    for (const r of sim.rides) if (r.kind === 'cart' && r.from < x1) this.rails(sim, r, pass, x0, x1)
     for (const m of sim.marks) if (m.x > x0 && m.x < x1) this.mark(m, pass)
 
     for (const h of sim.hoops) if (h.x < x1) this.hoop(h, pass, false)
@@ -214,7 +216,8 @@ export class Renderer {
     }
 
     // Tail first, so the leader ends up on top when the queue gets tight.
-    for (let i = sim.walkers.length - 1; i >= 0; i--) this.walkerAt(sim.walkers[i], alpha, pass)
+    for (let i = sim.walkers.length - 1; i >= 0; i--) if (sim.walkers[i].ride?.kind !== 'big') this.walkerAt(sim.walkers[i], alpha, pass)
+    for (const r of sim.rides) if (r.x < x1) this.ride(r, alpha, pass)
 
     for (const h of sim.hoops) if (h.x < x1) this.hoop(h, pass, true)
     this.giant(sim, alpha, pass, camX)
@@ -273,12 +276,140 @@ export class Renderer {
     c.restore()
   }
 
+  /** Sleepers, so it is clear from afar that this road is for wheels. */
+  private rails(sim: Sim, r: Ride, pass: Pass, x0: number, x1: number) {
+    if (pass !== PRINT) return
+    const s = sim.splits.find((q) => r.from >= q.from && r.from < q.to)
+    if (!s) return
+    const c = this.ctx
+    c.beginPath()
+    for (let x = Math.max(r.from, Math.ceil(x0 / 0.8) * 0.8); x < Math.min(r.to + 2, x1); x += 0.8) {
+      if (s.holes?.[r.lane].some(([a, b]) => x > a - 0.3 && x < b + 0.3)) continue
+      const y = roadY(s, r.lane, x)
+      c.moveTo(x, y + 0.18)
+      c.lineTo(x - 0.12, y + 0.44)
+    }
+    c.strokeStyle = INK
+    c.lineWidth = 0.11
+    c.stroke()
+  }
+
+  private ride(r: Ride, alpha: number, pass: Pass) {
+    const c = this.ctx
+    const x = mix(r.px, r.x, alpha)
+    const y = mix(r.py, r.y, alpha)
+    if (r.kind === 'big') {
+      if (r.state !== 'on') return
+      const k = 2.5 * r.grow
+      c.save()
+      c.translate(x, y - RADIUS * k)
+      c.scale(k, k)
+      c.rotate(r.grounded ? 0 : Math.max(-0.2, Math.min(0.25, r.vy * 0.012)))
+      this.walker(pass, { phase: r.phase * 1.25, air: !r.grounded, mouth: r.grounded ? 0.3 + 0.16 * Math.sin(r.phase * 2.5) : 0.55, squash: r.squash * 0.7, halo: HALO / 1.7 })
+      c.restore()
+      return
+    }
+    // A plain tub on two wheels; the heads look out over the rim.
+    const len = 3.9
+    c.save()
+    c.translate(x, y)
+    c.rotate(r.grounded ? 0 : Math.max(-0.2, Math.min(0.22, r.vy * 0.012)))
+    c.scale(1 - r.squash * 0.03, 1 - r.squash * 0.08)
+    c.beginPath()
+    c.moveTo(-len + 0.05, -1.12)
+    c.lineTo(0.3, -1.12)
+    c.lineTo(-0.02, -0.36)
+    c.lineTo(-len + 0.37, -0.36)
+    c.closePath()
+    this.pen(pass, PEN, 'paper')
+    for (const wx of [-len + 0.95, -0.6]) {
+      c.save()
+      c.translate(wx, -0.3)
+      c.rotate(r.phase / 0.3 + (r.state === 'over' ? x / 0.3 : 0))
+      c.beginPath()
+      c.arc(0, 0, 0.26, 0, 7)
+      this.pen(pass, 0.13, 'paper', 0.12)
+      c.beginPath()
+      c.moveTo(-0.24, 0)
+      c.lineTo(0.24, 0)
+      this.pen(pass, 0.1, undefined, 0)
+      c.restore()
+    }
+    c.restore()
+  }
+
+  /** Two black wings and a cage on a thread. The origin is the bottom of the cage. */
+  private thief(p: Prop, x: number, y: number, pass: Pass, time: number) {
+    const q = p.theft
+    if (!q || q.state === 'waiting') return
+    const c = this.ctx
+    const kick = p.snap ?? 0
+    c.save()
+    c.translate(x, y)
+    // The bird, high above.
+    const flap = Math.sin(time * 13)
+    c.save()
+    c.translate(0, -4.3 + flap * 0.12)
+    c.beginPath()
+    c.moveTo(0, 0.5)
+    c.lineTo(0, 1.9)
+    this.pen(pass, 0.1, undefined, 0.14)
+    const tip = -0.5 - flap * 1.1
+    c.beginPath()
+    for (const side of [-1, 1]) {
+      c.moveTo(side * 0.1, 0.35)
+      c.quadraticCurveTo(side * 0.9, tip * 0.8 - 0.6, side * 2.5, tip)
+      c.quadraticCurveTo(side * 1.9, tip * 0.45 + 0.35, side * 1.35, tip * 0.4 + 0.3)
+      c.quadraticCurveTo(side * 0.9, tip * 0.1 + 0.5, side * 0.1, 0.6)
+      c.closePath()
+    }
+    this.pen(pass, 0.13, 'ink')
+    c.beginPath()
+    c.ellipse(0.1, 0.25, 0.85, 0.48, 0.06, 0, 7)
+    c.moveTo(0.8, 0)
+    c.lineTo(1.5, 0.3)
+    c.lineTo(0.8, 0.5)
+    c.closePath()
+    this.pen(pass, 0.13, 'ink')
+    if (pass === PRINT) {
+      c.beginPath()
+      c.arc(0.55, 0.14, 0.09, 0, 7)
+      c.fillStyle = PAPER
+      c.fill()
+    }
+    c.restore()
+
+    c.translate(0, -2.35)
+    c.rotate(Math.sin(time * 3) * 0.05 + kick * Math.sin(time * 40) * 0.2)
+    if (q.held) {
+      c.beginPath()
+      c.rect(-1.3, 0.3, 2.6, 2)
+      this.pen(pass, PEN, 'paper')
+      const n = Math.min(4, q.held)
+      for (let i = 0; i < n; i++) {
+        c.save()
+        c.translate((i - (n - 1) / 2) * 0.55, 1.66)
+        c.scale(0.8, 0.8)
+        this.walker(pass, { phase: time * 14 + i * 2, air: false, mouth: 0.4 + 0.3 * Math.sin(time * 11 + i), squash: 0, halo: 0.03 })
+        c.restore()
+      }
+      // One bar less for every knock.
+      c.beginPath()
+      for (const bx of [-0.65, 0, 0.65].slice(q.hits)) {
+        c.moveTo(bx, 0.3)
+        c.lineTo(bx, 2.3)
+      }
+      if (q.hits < 3) this.pen(pass, 0.11, undefined, 0.02)
+    }
+    c.restore()
+  }
+
   /** The knob between the roads points at the way the next walker will go. */
   private divider(s: Split, pass: Pass) {
     const c = this.ctx
     let a = this.arrows.get(s) ?? 0
     if (pass === EDGE) {
-      a += ((s.next ? -1 : 1) - a) * 0.45
+      a += ((s.next === 1 ? -1 : s.next === 2 ? 0 : 1) - a) * 0.45
       this.arrows.set(s, a)
     }
     c.save()
@@ -346,7 +477,7 @@ export class Renderer {
       c.beginPath()
       for (const tx of [x + 0.7, x + p.w - 0.7]) {
         c.moveTo(tx, y - p.h)
-        c.lineTo(tx, p.lane === 0 ? y - p.h - 0.9 : camY - this.above - 2)
+        c.lineTo(tx, p.lane === 0 || p.lane === 2 ? y - p.h - 0.9 : camY - this.above - 2)
       }
       if (!p.rooted) this.pen(pass, 0.09, undefined, 0.12)
       c.beginPath()
@@ -479,6 +610,7 @@ export class Renderer {
       c.restore()
       return
     }
+    if (p.kind === 'thief') return this.thief(p, x, y, pass, time)
     if (p.kind === 'catapult') return this.catapult(p, x, y, pass)
     if (p.kind === 'bell') return this.bell(p, x, y, pass, time)
     if (p.kind === 'gate') {

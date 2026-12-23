@@ -32,6 +32,10 @@ function play(run: number, out: Result) {
   let panicAt = Infinity
   const sim: Sim = new Sim('play', 20, (e) => {
     if (e.type === 'join') out.won++
+    if (e.type === 'stolen') {
+      out.lost += e.count
+      count(out.hit, 'thief', e.count)
+    }
     if (e.type !== 'die') return
     out.lost++
     // Two down since the last tap: a person would hit the button by now.

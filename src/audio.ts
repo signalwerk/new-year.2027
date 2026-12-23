@@ -138,6 +138,22 @@ export class Band {
         if (e.first) for (const [i, n] of [76, 83].entries()) this.tone('triangle', hz(n), hz(n) * 1.5, t + i * 0.05, 0.12, 0.3)
         else this.tone('triangle', 620, 1150, t, 0.07, 0.09)
         break
+      case 'ride':
+        // Boarding climbs, getting off tumbles back down. The big one speaks an octave lower.
+        ;(e.on ? [60, 67, 72] : [72, 67, 60]).forEach((n, i) => {
+          const f = hz(n - (e.kind === 'big' ? 12 : 0))
+          this.tone(e.kind === 'big' ? 'square' : 'triangle', f, f, t + i * 0.06, 0.12, e.kind === 'big' ? 0.16 : 0.3)
+        })
+        if (e.kind === 'cart') this.hiss(5200, t, 0.12, 0.3)
+        break
+      case 'snatch':
+        this.tone('sawtooth', 900, 1500, t, 0.12, 0.16)
+        this.tone('sawtooth', 1500, 700, t + 0.12, 0.26, 0.16)
+        this.hiss(1400, t, 0.2, 0.4)
+        break
+      case 'stolen':
+        ;[64, 60, 55].forEach((n, i) => this.tone('triangle', hz(n), hz(n) * 0.94, t + i * 0.13, 0.2, 0.3))
+        break
       case 'pad':
         this.tone('sine', 200, 900, t, 0.22, 0.22)
         break
