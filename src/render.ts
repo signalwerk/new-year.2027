@@ -1,4 +1,3 @@
-import { layout } from './glyphs.ts'
 import { roadY } from './level.ts'
 import type { Hoop, Switch, Mark, Prop, Ride, Sim, Split, Stray, Walker, Zone } from './sim.ts'
 import { TRAP_DELAY } from './sim.ts'
@@ -15,6 +14,13 @@ const PLASTER = '#d9cfb4'
 /** Fat pen, and how far the yellow die-cut reaches beyond it. */
 const PEN = 0.165
 const HALO = 0.25
+
+// At 96px Allo's capitals are 70px tall, extending 5px above and below the 60px box.
+const TEXT_SIZE = 60
+const BASELINE = 65
+const TEXT_OUTLINE = 28
+const WORD_SPACE = 36
+const WALKER_WIDTH = 68
 
 /**
  * Everything is drawn three times: a cut edge, the yellow sticker, the black ink.
@@ -68,6 +74,7 @@ export class Renderer {
     this.h = this.canvas.clientHeight
     this.canvas.width = Math.round(this.w * this.dpr)
     this.canvas.height = Math.round(this.h * this.dpr)
+    this.ctx.font = '700 96px "Allo Round", sans-serif'
     this.scale = Math.max(1, Math.min(this.w / 16, this.h / 13))
     this.viewW = this.w / this.scale
     this.viewH = this.h / this.scale
@@ -1013,41 +1020,55 @@ export class Renderer {
 
   // ---- lettering --------------------------------------------------------------------
 
-  /** Returns the width in px. In `cast` mode every E is played by a walker. */
+  /** Keep native kerning within each word. A walker plays the final E of each title word. */
+  private layout(str: string, cast: boolean) {
+    let width = 0
+    const walkers: number[] = []
+    const runs = str.split(' ').map((word, i) => {
+      if (i) width += WORD_SPACE
+      const x = width
+      const walker = cast && word.endsWith('E')
+      const text = walker ? word.slice(0, -1) : word
+      width += this.ctx.measureText(text).width
+      if (walker) {
+        walkers.push(width + WALKER_WIDTH / 2)
+        width += WALKER_WIDTH
+      }
+      return { text, x }
+    })
+    return { width, runs, walkers }
+  }
+
   private text(pass: Pass, str: string, x: number, y: number, size: number, align: 0 | 0.5 | 1 = 0.5, cast = -1, cut = 2) {
     const c = this.ctx
-    const k = size / 6
-    const wide = (ch: string) => (cast >= 0 && ch === 'E' ? 4.6 : undefined)
-    const width = layout(str, wide)
+    const k = size / TEXT_SIZE
+    const { width, runs, walkers } = this.layout(str, cast >= 0)
     c.save()
     c.translate(x - width * k * align, y)
     if (pass === EDGE) c.translate(cut, cut)
     c.scale(k, k)
-    c.lineCap = 'round'
-    c.lineJoin = 'round'
-    layout(str, wide, (_ch, gx, path) => {
+    c.fillStyle = c.strokeStyle = pass === PRINT ? INK : pass === EDGE ? WALL_DARK : PAPER
+    c.lineWidth = TEXT_OUTLINE
+    for (const run of runs) {
+      if (pass !== PRINT) c.strokeText(run.text, run.x, BASELINE)
+      c.fillText(run.text, run.x, BASELINE)
+    }
+    for (const gx of walkers) {
+      const phase = gx / 10
+      const hop = Math.max(0, Math.sin(cast * 3 + phase)) * 9
       c.save()
-      if (path) {
-        c.translate(gx, 0)
-        c.strokeStyle = pass === PRINT ? INK : pass === EDGE ? WALL_DARK : PAPER
-        c.lineWidth = pass === PRINT ? 1.12 : 3.9
-        c.stroke(path)
-      } else {
-        const hop = Math.max(0, Math.sin(cast * 3 + gx)) * 0.9
-        c.translate(gx + 2.3, 6.55 - RADIUS * 6 - hop)
-        c.scale(6, 6)
-        this.walker(pass, { phase: cast * 11 + gx, air: hop > 0, mouth: 0.32, squash: 0 })
-      }
+      c.translate(gx, BASELINE - RADIUS * TEXT_SIZE - hop)
+      c.scale(TEXT_SIZE, TEXT_SIZE)
+      this.walker(pass, { phase: cast * 11 + phase, air: hop > 0, mouth: 0.32, squash: 0 })
       c.restore()
-    })
+    }
     c.restore()
-    return width * k
   }
 
   /** Largest size that keeps the text inside the screen. */
   private fit(str: string, max: number, room = 0.86, cast = false) {
-    const units = layout(str, (ch) => (cast && ch === 'E' ? 4.6 : undefined)) + 4
-    return Math.min(max, ((this.w * room) / units) * 6)
+    const units = this.layout(str, cast).width + TEXT_OUTLINE
+    return Math.min(max, ((this.w * room) / units) * TEXT_SIZE)
   }
 
   private hud(sim: Sim, ui: Ui, pass: Pass) {
@@ -1057,8 +1078,8 @@ export class Renderer {
 
     if (sim.phase === 'title') {
       const tall = this.h > this.w
-      const size = Math.min(this.fit('SINGLE', this.h * (tall ? 0.12 : 0.17), 0.8, true), 150)
-      const y = tall ? this.h * 0.17 : this.h * 0.09
+      const size = Math.min(this.fit('SINGLE', this.h * 0.11, 0.8, true), 150)
+      const y = tall ? this.h * 0.17 : this.h * 0.11
       if (tall) {
         this.text(pass, 'SINGLE', mid, y, size, 0.5, ui.time)
         this.text(pass, 'FILE', mid, y + size * 1.62, size, 0.5, ui.time)
@@ -1066,12 +1087,10 @@ export class Renderer {
         this.text(pass, 'SINGLE FILE', mid, y, this.fit('SINGLE FILE', this.h * 0.17, 0.8, true), 0.5, ui.time)
       }
       const small = this.fit('TAP TO HOP', unit * 0.045, 0.8)
-      if (tall) {
-        this.text(pass, 'TAP TO HOP', mid, y + size * 3.6, small)
-      } else {
-        // Wide screens: keep clear of the hoppers, write below the tape.
-        this.text(pass, 'TAP TO HOP', mid, (this.horizon + 1.35) * this.scale, small)
-      }
+      // Move the prompt below the tape when it would overlap the walkers.
+      const belowTitle = y + size * 3.6
+      const fits = tall && belowTitle + small * 1.5 < (this.horizon - 1.6) * this.scale
+      this.text(pass, 'TAP TO HOP', mid, fits ? belowTitle : (this.horizon + 1.35) * this.scale, small)
       return
     }
 
@@ -1090,7 +1109,10 @@ export class Renderer {
 
     const c = this.ctx
     const size = Math.max(24, unit * 0.062)
-    this.text(pass, String(ui.score), mid, top, size)
+    // Keep long scores clear of the pause button on narrow screens.
+    const score = String(ui.score)
+    const scoreSize = this.fit(score, size, Math.max(0.25, 1 - 232 / this.w))
+    this.text(pass, score, mid, top + (size - scoreSize) / 2, scoreSize)
 
     // Crowd counter, with a pip for every dot on the way to the next recruit.
     const small = size * 0.72

@@ -1,3 +1,10 @@
+@font-face {
+  font-family: 'Allo Round';
+  src: url('/fonts/AlloRound-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
+
 :root {
   --safe-top: env(safe-area-inset-top, 0px);
   color-scheme: only light;

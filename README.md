@@ -41,6 +41,10 @@ behind hops when they reach them. There is one hop, always the same height: timi
 | `src/tuning.ts` | All the numbers that shape the feel |
 | `src/level.ts` | The scenes (pits, bridges, seesaws, ...) and when they appear |
 | `src/sim.ts` | Physics and rules, no DOM |
-| `src/render.ts`, `src/glyphs.ts` | The sticker look and its lettering |
+| `src/render.ts` | The sticker look and its lettering |
 | `src/audio.ts` | The marching band |
 | `tools/playtest.ts` | `npm run playtest`: a bot plays many runs and reports where walkers are lost |
+
+The lettering uses [Allo](https://allo.joshpuckett.me/) by Josh Puckett under the
+[SIL Open Font License](public/fonts/OFL.txt). The bundled webfont is a printable ASCII
+subset of Allo 1.2.5 with `ROND=100`, `wght=700`, `opsz=14` and tabular digits (`tnum`).
