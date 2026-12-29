@@ -1,7 +1,20 @@
 import { icon, logo } from './art'
-import { levels, roster, shop, skills } from './levels'
-import { gifts, ROAR_WARNING, MAX_LIFE, rankPrice, refund, type Battle, type Squad } from './battle'
-import { gear, unlockAt, total, type Save } from './progress'
+import { eventTypes } from './surprises'
+import { bosses, levels, roster, raiders, counters, portraits as raiderPortraits, airDefense } from './levels'
+import {
+  CHARGE,
+  gifts,
+  BOSS_WARNING,
+  NEAR_EGGS,
+  LAST_BEND,
+  NEST_POWER,
+  EGGS,
+  rankPrice,
+  refund,
+  type Battle,
+  type Squad,
+} from './battle'
+import { catalog, gear, unlockAt, total, type Save } from './progress'
 
 export const el = (id: string) => document.getElementById(id)!
 const portraits = import.meta.glob<string>('./portraits/*.png', {
@@ -12,13 +25,38 @@ const portraits = import.meta.glob<string>('./portraits/*.png', {
 export const art = (type: number) =>
   `<img draggable="false" alt="" src="${portraits['./portraits/' + type + '.png']}">`
 export const price = (n: number) => '<span class="price">' + icon('berry') + n + '</span>'
-const washes = ['#7adfc0', '#ffb54b', '#98cdff', '#dba5ff', '#bbdd61', '#c5a1ed']
+const washes = [
+  '#7adfc0',
+  '#ffb54b',
+  '#98cdff',
+  '#dba5ff',
+  '#bbdd61',
+  '#c5a1ed',
+  '#d8ed71',
+  '#ffacbc',
+  '#9def91',
+]
+export const portrait = (type: number) => art(type === 8 ? 11 : type)
+export function tray(b: Battle) {
+  const cards = b.deck.map((i) => {
+    const r = roster[i]
+    return `<button class="card" data-build="${i}" style="--wash:${washes[i]}" aria-label="${r.full}, ${r.price} berries">
+      ${portrait(i)}<span class="name">${r.name}</span>${price(r.price)}
+    </button>`
+  })
+  for (const wave of b.nextPicks) {
+    cards.push(
+      `<button class="card mystery" data-egg="${wave}" aria-label="Pick a card after wave ${wave}">${icon('egg')}<span class="name">Pick</span><span class="after">Wave ${wave}</span></button>`,
+    )
+  }
+  el('shop').innerHTML = cards.join('')
+}
 export function hud(b: Battle) {
   el('hud').innerHTML =
     logo +
     `
     <div class="stats">
-      <span aria-label="Hatchery health">${icon('heart')}<span id="shields" hidden></span><span id="lives">${b.life}/${MAX_LIFE}</span></span>
+      <span aria-label="Eggs to protect">${icon('nestEgg')}<span id="shields" hidden></span><span id="lives">${b.eggs}/${EGGS}</span></span>
       <span aria-label="Berries">${icon('berry')}<span id="money">${b.berries}</span></span>
       <span>${icon('wave')}<span id="wave">Wave 1/${b.level.waves.length}</span></span>
     </div>
@@ -28,31 +66,29 @@ export function hud(b: Battle) {
       <button class="wood" id="speed" aria-label="Change speed">${icon('speed')}<span>1x</span></button>
       <button class="circle" id="pause" aria-label="Pause">${icon('pause')}</button>
     </div>
-    <button class="atlas" id="map" aria-label="Choose level">${icon('map')}<div><span>LEVEL ${b.map + 1}</span><strong>${b.level.name}</strong></div></button>
-    <div class="shop" id="shop">${shop
-      .map(
-        (s, i) => `
-      <button class="card" data-build="${i}" style="--wash:${washes[i]}" aria-label="${s.full}, ${s.price} berries">
-        ${art(i)}<span class="name">${s.name}</span>${price(s.price)}
-      </button>`,
-      )
-      .join('')}</div>
+    <div class="shop" id="shop"></div>
+    <div class="powers" id="powers">
+      <button id="map" aria-label="Choose level">${icon('map')}<span>Levels</span></button>
+      <button id="rally" hidden aria-label="Rally all herds">${icon('rally')}<span>Rally</span><b></b></button>
+      <button id="lineup">${icon('lineup')}<span>Lineup</span></button>
+    </div>
     <div class="right"><button id="start" class="green">${icon('play')}<span>Start wave</span></button></div>
   `
+  tray(b)
 }
 
 export function overlay() {
   el('hud').insertAdjacentHTML(
     'beforeend',
     `
-    <div class="powers" id="powers" hidden>
-      <button id="rally" aria-label="Rally all squads">${icon('rally')}<span>Rally</span><b></b></button>
-      <button id="meteor" aria-label="Meteor strike">${icon('meteor')}<span>Meteor</span><b></b></button>
-    </div>
     <div id="coach" hidden></div>
-    <button id="boss" hidden>${art(10)}<div><span>King Chomp</span><div><i></i></div></div>${icon('foe')}</button>
+    <div id="watch" hidden>
+      <div id="scout"></div>
+      <div class="readout"><span id="status"></span><div id="boss" hidden><i id="bossHP"></i></div></div>
+      <div class="trail" aria-label="Closest raider"><div id="front">${icon('foe')}</div></div>${icon('nestEgg')}
+    </div>
     <button id="stampede" class="atlas" hidden>
-      <div class="ammo"><span>Bops</span>${icon('bop').repeat(3)}</div>
+      <div class="herd">${icon('ally')}<span id="herd"></span></div>
       <div class="meter"><i></i><span>Stampede</span><b></b></div>
     </button>
     <div class="announce" id="announce" aria-live="polite" hidden></div>
@@ -75,24 +111,41 @@ export function note(text: string, small = '') {
   )
 }
 const cross = (id: string) => `<button class="close" id="${id}" aria-label="Close">${icon('x')}</button>`
+export function production(b: Battle, type: number, rank = 1) {
+  const r = roster[type]
+  if (r.count)
+    return (
+      (r.count > 1 ? 'Up to ' : '') + r.count + ' every ' + b.period(type, rank) + 's · ' + r.cap + ' max'
+    )
+  if (type === 8) return 9 + 3 * (rank - 1) + ' berries every ' + b.period(type, rank) + 's'
+  if (type === 5)
+    return 45 + 12 * (rank - 1) + '% slow · ' + (r.range + (rank - 1) * 0.45).toFixed(1) + ' range'
+  return (
+    Math.round(10 * (1 + 0.65 * (rank - 1))) +
+    ' power · ' +
+    (r.range + (rank - 1) * 0.45).toFixed(1) +
+    ' range'
+  )
+}
 export function orders(b: Battle, s: Squad) {
   const r = roster[s.type]
-  const about = s.site < 0 ? 'Hatchery guard' : 'Rank ' + s.rank
-  const skill = skills[s.type]
-  const active = skill && b.state === 'fight'
-  const instruction =
-    s.type >= 6
-      ? r.tip + ' Tap a trail to move.'
-      : r.count
-        ? 'Tap a trail to move or a raider to focus.'
-        : r.tip
-  el('orders').classList.toggle('canBoost', !!active)
-  el('orders').innerHTML = `${art(s.type)}<div><strong>${r.full}</strong><span>${about}</span>
-  <p>${active ? 'Tap a trail to move. ' + skill.tip : instruction}</p></div>
-  ${active ? `<button id="skill">${icon('star')}<span>${skill.name}</span></button>` : ''}
-  ${s.site < 0 ? '' : s.rank < b.maxRank ? `<button id="upgrade">Upgrade ${price(rankPrice(s))}</button>` : '<span class="max">Max rank</span>'}
-  ${s.site >= 0 ? `<button id="sell">Sell ${price(refund(s, b.state === 'ready'))}</button>` : ''}
-  ${cross('cancel')}`
+  const next = s.rank < b.maxRank && s.site >= 0
+  const status = s.site < 0 ? 'Hatchery guard' : 'Lv. ' + s.rank + ' · ' + production(b, s.type, s.rank)
+  const upgrade = r.count
+    ? 'Heal pack · ' +
+      (100 + 100 * NEST_POWER * s.rank) +
+      '% power · ' +
+      b.period(s.type, s.rank + 1) +
+      's hatch'
+    : 'Upgrade to ' + production(b, s.type, s.rank + 1)
+  el('orders').innerHTML =
+    `${portrait(s.type)}<div><strong>${r.name}${r.count && s.site >= 0 ? ' nest' : ''} <em id="hatching"></em></strong>
+    <span>${status}</span>
+    <p>${next ? upgrade : s.site < 0 ? r.role : r.tip}</p>
+    ${r.count ? '<small>Tap a trail to post the herd.</small>' : ''}</div>
+    ${next ? `<button id="upgrade">Upgrade ${price(rankPrice(s))}</button>` : s.site >= 0 ? '<span class="max">' + (s.rank === 3 ? 'Max level' : 'Lv. 3 after wave 4') + '</span>' : ''}
+    ${s.site >= 0 ? `<button id="sell">Sell ${price(refund(s, b.state === 'ready'))}</button>` : ''}
+    ${cross('cancel')}`
 }
 export const stars = (n: number) =>
   '<div class="stars">' +
@@ -118,99 +171,206 @@ export function guide(b: Battle) {
   dialog(
     'How to play',
     `
-    <div class="teams">
-      <div>${art(1)}<span>${icon('ally')}Your team</span></div>
-      <div>${art(8)}<span>${icon('pip')}Protect Pip</span></div>
-      <div>${art(9)}<span>${icon('foe')}Raiders</span></div>
-    </div>
-    <p class="goal">Keep the raiders away from the eggs for 8 waves. Each one that sneaks through costs hearts. At zero, the raiders win!</p>
+    <div class="teams"><div>${art(1)}<span>${icon('ally')}Your herd</span></div>
+    <div>${art(8)}<span>${icon('pip')}Protect Pip</span></div><div>${art(9)}<span>${icon('foe')}Raiders</span></div></div>
+    <p class="goal">Guard the eggs for 8 waves. A raider eats an egg if it gets through. Boneheads eat 2 and bosses eat 4. Save at least one egg to win!</p>
     <div class="book steps">
-      <div>${icon('berry')}<p><b>Build a team.</b> Pick a card, then tap a + to spend berries. Nests hatch dinos that fight on their own. Stop raiders to earn more berries.</p></div>
-      <div>${icon('bop')}<p><b>Bop the raiders.</b> Tap a raider or swipe across a pack. Pip fires up to three shots. They refill for free. Hit a crowd for extra points!</p></div>
-      <div>${icon('star')}<p><b>Start a stampede.</b> After ${b.chargeGoal} hits, tap Stampede. A herd charges up both trails. Save it for a big wave!</p></div>
-      <div>${icon('ally')}<p><b>Lead your dinos.</b> Tap a blue shield, then a trail to move, a raider to chase or the star button for a special move.</p></div>
-    </div>
-    <details><summary>Dinos, powers &amp; stars</summary>
-    <div class="book">${shop.map((r, i) => '<div>' + art(i) + '<p><b>' + r.full + '</b> ' + r.tip + '</p></div>').join('')}</div>
-    <p>Tap nests to upgrade your team. Tired dinos hatch again in six seconds. All squads share one special move timer.</p>
-    <p><b>Rally</b> calls everyone to one target for a six-second attack boost. <b>Meteor</b> stuns and shoves a crowd. Tap the power and then a trail or raider.</p>
-    <p><b>Clutch save!</b> When a raider nears the eggs, a red ring flashes. Finish that raider with a direct bop to earn a shot back and 50 bonus points.</p>
-    <p>Helmets protect Diggers and Boneheads from Pip and the stampede. Move a squad to the red ring before Diggers pop up. Bop King Chomp while the ring around him grows to stop his roar.</p>
-    <p>Slow or block raiders to deal extra damage. Pick a free power after waves 2 and 5. Powers last until the end of this level.</p>
-    <p>Earn a star for winning, another with 10+ hearts and all three with 20 hearts. Start waves early for bonus points.</p></details>
+    <div>${icon('egg')}<p><b>Build hatching nests.</b> Pick a dino card and tap a +. Each nest keeps two dinos fighting, or three Raptors. It replaces tired dinos. Count the eggs in a nest to see its level.</p></div>
+    <div>${icon('berry')}<p><b>Sweep up berries.</b> Tap or slide over loot before it fades. A Berry bush grows extra fruit. A green arrow means you can afford an upgrade! Tap that nest for faster hatches and stronger dinos.</p></div>
+    <div>${icon('lineup')}<p><b>Plan for the next wave.</b> Check Lineup to scout the trails. Start with 3 cards. Pick another after waves 2, 4 and 6. Each new card joins your collection for future openings.</p></div>
+    <div>${icon('rally')}<p><b>Watch the skull.</b> It tracks the raider closest to the eggs. Red means danger! Tap a nest, then a trail to move its pack. Rally brings everyone together for 6 seconds. Collect ${CHARGE} berries to send a Stampede up both trails.</p></div></div>
+    <details><summary>Nests, structures &amp; stars</summary><div class="book">${roster.map((r, i) => '<div>' + portrait(i) + '<p><b>' + r.name + '</b> ' + production(b, i) + '. ' + r.tip + '</p></div>').join('')}</div><p>Blocked or slowed raiders take extra damage. Earn a star for winning, another with 5+ eggs and all three with 10 eggs.</p></details>
     ${action('back', 'Got it!', 'primary')}`,
   )
 }
-const giftArt = { ice: 2, herd: 0, spark: 3, splash: 8, rush: 1, rescue: 0 }
-export function giftPanel(b: Battle) {
+export function giftPanel(b: Battle, save: Save) {
+  const owned = catalog(save)
+  const finalBoss = bosses[b.level.boss]
+  const options = b.eggOptions
+    .map((i) => {
+      const r = roster[i],
+        bonus = b.bonusFor(i)
+      return `<button data-unlock="${i}"><div class="gift-art">${portrait(i)}${owned.includes(i) ? '' : '<span>New!</span>'}</div>
+      <div><strong>${r.name}</strong> ${price(r.price)}<p>${r.tip}</p>
+      ${bonus ? '<small class="perk">' + icon('star') + gifts[bonus].tip + '</small>' : '<small>' + production(b, i) + '</small>'}</div></button>`
+    })
+    .join('')
   dialog(
-    'Pick a power!',
+    'Pick a card!',
     `
-    <div class="sub">Wave ${b.wave + 1} clear! &nbsp; +18 berries</div>
-    <p>Choose one for the rest of this level.</p>
-    <div class="gifts">
-      ${b.giftOptions
-        .map(
-          (g) => `<button data-gift="${g}">
-        <div class="gift-art">${art(giftArt[g])}${icon(g === 'rescue' ? 'ally' : g === 'splash' || g === 'ice' ? 'bop' : 'star')}</div>
-        <div><strong>${gifts[g].name}</strong><p>${gifts[g].tip}</p></div>
-      </button>`,
-        )
-        .join('')}
-    </div>`,
+    <div class="sub">${waveResult(b)} · +15 berries</div>
+    ${b.wave === 5 ? `<div class="boss-tip">${art(raiderPortraits[b.level.boss])}<span>Wave 8 · ${finalBoss.name}<br>${roster[finalBoss.weak].name} deals double damage!</span></div>` : `<p>${b.wave === 1 ? 'Pick for free. Use berries to build it. New cards stay in your collection!' : 'Level 3 upgrades are ready! Each card also brings a bonus for this round.'}</p>`}
+    ${forecast(b, b.wave + 1)}
+    <div class="gifts">${options}</div>`,
     false,
   )
 }
-export function coach(b: Battle, show: boolean) {
-  const boss = b.wave === 7 && !b.done && show && b.enemies.find((e) => e.kind === 'boss' && e.hp > 0)
-  const bar = el('boss')
-  bar.hidden = !boss
-  if (boss) {
-    const warning = boss.roar <= ROAR_WARNING
-    bar.classList.toggle('warning', warning)
-    bar.querySelector('span')!.textContent = warning ? 'Tap to stop his roar!' : 'King Chomp'
-    bar.querySelector('i')!.style.width = (100 * boss.hp) / boss.max + '%'
-    bar.setAttribute('aria-label', 'Bop King Chomp · ' + Math.ceil((100 * boss.hp) / boss.max) + '% health')
+function forecast(b: Battle, i: number, detailed = false) {
+  const wave = b.level.waves[i]
+  const kinds = [...new Set(wave.spawns.map((s) => s.kind))]
+  const fresh = kinds.find((k) => !b.level.waves.slice(0, i).some((w) => w.spawns.some((s) => s.kind === k)))
+  const special = fresh ?? kinds.slice().sort((a, b) => raiders[b].damage - raiders[a].damage)[0]
+  const enemies = detailed
+    ? kinds
+        .map((k) => {
+          const count = wave.spawns.filter((s) => s.kind === k).length
+          return `<li>${art(raiderPortraits[k])}${count} × ${raiders[k].name}</li>`
+        })
+        .join('')
+    : ''
+  return `<div class="forecast"><div>${detailed ? '' : art(raiderPortraits[special])}<strong>Wave ${i + 1} · ${wave.name}</strong><span>${wave.spawns.length} raiders</span></div>
+   ${enemies ? '<ul>' + enemies + '</ul>' : ''}<p>${wave.tip}</p>${wave.surprise ? '<p class="weather">' + eventTypes[b.level.biome].tip + '</p>' : ''}</div>`
+}
+export function lineupPanel(b: Battle, save: Save, pending?: number) {
+  const owned = catalog(save)
+  const prep = b.state === 'ready'
+  const upcoming = Math.min(b.level.waves.length - 1, b.wave + Number(!prep))
+  const bench = owned.filter((i) => !b.deck.includes(i))
+  const airWave = b.level.waves.findIndex((w) => w.spawns.some((s) => s.kind === 'glider'))
+  const needAir = prep && airWave >= 0 && !b.deck.some((i) => airDefense.includes(i))
+  const empty = b.nextPicks
+    .map(
+      (wave) =>
+        `<div class="pick unfilled">${icon('egg')}<span>Pick</span><small>After wave ${wave}</small></div>`,
+    )
+    .join('')
+  const rule = !prep
+    ? b.nextPicks.length
+      ? 'Pick another card after wave ' + b.nextPicks[0] + '.'
+      : 'Your lineup is full for this round.'
+    : pending !== undefined
+      ? 'Tap a card in your lineup to swap it for ' + roster[pending].name + '.'
+      : bench.length
+        ? 'Pick a reserve to swap into your starting three.'
+        : 'Start with three. Earn a pick every two waves.'
+  const card = (i: number, inDeck: boolean) => {
+    const r = roster[i],
+      locked = !owned.includes(i),
+      built = b.squads.some((s) => s.site >= 0 && s.type === i)
+    const canChoose = prep && !locked && (inDeck ? pending !== undefined && !built : true)
+    return `<button class="pick ${locked ? 'locked' : ''} ${pending === i ? 'swap' : ''}" data-pick="${i}" ${canChoose ? '' : 'disabled'} style="--wash:${washes[i]}">
+      ${portrait(i)}<span>${r.name}</span><small>${locked ? (i === 7 ? 'Win Cinder' : i === 6 ? 'Win Fern' : 'Wave pick') : built && prep ? 'Placed' : r.role}</small>
+      ${locked ? icon('lock') : price(r.price)}</button>`
   }
+  const reserve = roster.map((_, i) => i).filter((i) => !b.deck.includes(i))
+  dialog(
+    prep ? 'Starting lineup' : 'Your lineup',
+    `
+    ${forecast(b, upcoming)}
+    <p class="swap-help">${rule}</p>
+    <div class="picks">${b.deck.map((i) => card(i, true)).join('')}${empty}</div>
+    ${needAir ? `<p class="warning">Flyers arrive in wave ${airWave + 1}! Bring a Ptera, Stego or Seed pod.</p>` : ''}
+    <div class="sub">Reserves · ${owned.length} / ${roster.length} unlocked</div>
+    <div class="picks reserves">${reserve.map((i) => card(i, false)).join('')}</div>
+    ${pending !== undefined ? `<p><b>${roster[pending].name}</b> · ${production(b, pending)}<br>${roster[pending].tip}</p>` : ''}
+    <details><summary>Scout all waves</summary>${b.level.waves.map((_, i) => forecast(b, i, true)).join('')}</details>
+    ${action('resume', prep ? 'Ready!' : 'Resume', 'primary')}`,
+  )
+}
+// One glance shows the closest live raider. A counterattack moves the
+// skull backwards. Use the same strip for the boss health and attack warning.
+function watch(b: Battle, show: boolean) {
+  const bar = el('watch')
+  bar.hidden = !show || b.state !== 'fight'
+  if (bar.hidden) return
+  const lead = b.leader
+  const boss = b.boss
+  const warning = boss && boss.skill <= BOSS_WARNING
+  const hazard = b.surprise?.announcing
+  const danger = lead && lead.left <= LAST_BEND
+  const close = lead && lead.left <= NEAR_EGGS
+  const portrait = close && !warning ? lead : boss || lead
+  const kind = portrait?.kind ?? 'clear'
+  const state = danger || warning ? 'danger' : close || hazard ? 'near' : boss ? 'king' : 'safe'
+  if (bar.dataset.state !== state) bar.dataset.state = state
+  if (bar.dataset.kind !== kind) {
+    bar.dataset.kind = kind
+    el('scout').innerHTML = art(portrait ? raiderPortraits[portrait.kind] : 8)
+  }
+  let label = 'Trail clear!'
+  if (lead) {
+    label = danger
+      ? 'At the eggs!'
+      : lead.push || lead.stun
+        ? 'Pushed back!'
+        : lead.trapped
+          ? 'Blocked!'
+          : close
+            ? 'Getting close'
+            : 'Closest raider'
+  }
+  if (hazard && !danger) label = eventTypes[b.level.biome].name + '!'
+  else if (warning) label = bosses[b.level.boss].warning
+  else if (boss && !close) label = bosses[b.level.boss].name
+  if (el('status').textContent !== label) el('status').textContent = label
+  el('boss').hidden = !boss || portrait !== boss
+  if (boss) el('bossHP').style.width = (100 * boss.hp) / boss.max + '%'
+  const marker = el('front')
+  marker.hidden = !lead
+  if (lead) {
+    const length = b.level.paths[lead.lane].length
+    if (bar.dataset.lane !== String(lead.lane)) {
+      bar.dataset.lane = String(lead.lane)
+      bar.style.setProperty('--near', 100 * (1 - NEAR_EGGS / length) + '%')
+      bar.style.setProperty('--danger', 100 * (1 - LAST_BEND / length) + '%')
+    }
+    marker.style.left = (100 * lead.s) / length + '%'
+  }
+}
+export function waveResult(b: Battle) {
+  const lost = b.waveEggs - b.eggs
+  if (lost) return lost + (lost === 1 ? ' egg lost' : ' eggs lost')
+  if (b.closest <= LAST_BEND) return 'Saved at the nest!'
+  if (b.closest <= NEAR_EGGS) return 'No eggs lost!'
+  return 'Held them back!'
+}
+export function coach(b: Battle, show: boolean) {
   const c = el('coach')
   let heading = '',
     text = '',
-    glyph: 'foe' | 'ally' | 'bop' | 'star' | undefined
+    glyph: 'berry' | 'ally' | 'egg' | 'star' | undefined
   if (show && b.state === 'ready') {
-    if (b.squads.length === 2 && b.map === 1) {
-      heading = 'Stego can handle the heat!'
-      text = 'Keep other dinos out of the lava vents.'
-    } else if (b.squads.length === 2 && b.map === 2) {
-      heading = 'Para sings to heal nearby dinos!'
-      text = 'Slow raiders on the bridges at high tide.'
+    if (!b.deck.some((i) => roster[i].count)) {
+      heading = 'Guard the eggs with your plants!'
+      text = 'Try Seed pods near a Tar pit.'
     } else if (b.squads.length === 2) {
-      heading = 'Stop the raiders! Save the eggs!'
-      text = 'Pick a dino below, then tap a + to build.'
+      heading = 'Hatch a herd to guard the eggs!'
+      text = 'Pick a dino, then tap a + to build its nest.'
+    } else if (!b.squads.some((s) => s.site >= 0 && roster[s.type].count)) {
+      heading = 'Add a nest to grow your herd!'
+      text = 'Each nest keeps hatching until its herd is full.'
     } else {
-      heading = 'Your team fights on its own!'
-      text = 'Start the wave. Keep me safe for 8 waves.'
+      heading = 'Your dinos fight on their own!'
+      text = 'Start the wave to hatch more dinos.'
     }
-  } else if (show && b.state === 'fight' && b.wave === 0) {
-    if (!b.bopHits && b.clock < 15) {
-      heading = 'Tap or swipe the raiders!'
-      text = 'I’ll bop them! My shots refill for free.'
-      glyph = 'foe'
-    } else if (b.stampedes === 0 && b.bopHits > 0 && b.bopHits <= 3 && b.clock < 10) {
-      heading = 'Nice! Hit a whole pack!'
-      text = 'Each hit charges your Stampede.'
-      glyph = 'bop'
-    } else if (b.clock > 10 && b.clock < 18 && !b.skillCooldown) {
-      heading = 'Tap a blue shield to give orders.'
-      text = 'Move your dinos or try their star move!'
-      glyph = 'ally'
+  } else if (show && b.state === 'fight' && b.wave < 2) {
+    if (b.drops.length && !b.collected) {
+      heading = 'Sweep up those berries!'
+      text = 'Tap or slide over the fruit before it fades.'
+      glyph = 'berry'
+    } else if (
+      b.collected &&
+      !b.squads.some((s) => s.rank > 1) &&
+      b.wave === 0 &&
+      b.squads.some((s) => s.site >= 0 && roster[s.type].count && rankPrice(s) <= b.berries)
+    ) {
+      heading = 'Tap a nest with a green arrow!'
+      text = 'Upgrade for a full heal and stronger hits.'
+      glyph = 'egg'
+    } else if (
+      !b.collected &&
+      b.wave === 0 &&
+      b.clock < 8 &&
+      b.squads.some((s) => s.site >= 0 && roster[s.type].count)
+    ) {
+      heading = 'Watch your herd grow!'
+      text = 'Each timer counts down to a new hatch.'
+      glyph = 'egg'
     }
   }
-  if (show && b.state === 'fight' && b.charge === b.chargeGoal && b.stampedes === 0) {
-    heading = 'Stampede ready!'
-    text = 'Tap Stampede to rush up both trails!'
-    glyph = 'star'
-  }
-  c.hidden = !heading || !!boss
+  if ((b.leader?.left ?? Infinity) <= NEAR_EGGS) heading = ''
+  c.hidden = !heading
+  watch(b, show && c.hidden)
   if (!heading || c.dataset.tip === heading) return
   c.dataset.tip = heading
   c.innerHTML =
@@ -243,7 +403,7 @@ export function mapPanel(s: Save, idx: number) {
         return `<button data-hat="${i}" ${n < lock ? 'disabled' : ''} class="${i === s.hat ? 'here' : ''}">${n < lock ? icon('lock') + lock + ' ★ ' : ''}${name}</button>`
       })
       .join('')}</div>
-    <p>${n >= 2 ? 'Rank 3 unlocked' : '2 stars unlock rank 3'} · ${n >= 4 ? '+20 starting berries' : '4 stars unlock extra berries'}</p>
+    <p>${n >= 2 ? 'Early level 3 nests unlocked' : '2 stars unlock early level 3 nests'} · ${n >= 4 ? '+20 starting berries' : '4 stars unlock extra berries'}</p>
     ${action('guide', 'How to play')}`,
   )
 }
@@ -257,17 +417,19 @@ export function confirmReset(name: string) {
 }
 export function resultPanel(b: Battle, record: { high: boolean; unlock: string[]; saved: boolean }) {
   const won = b.state === 'won'
+  const advice = b.lastThief
+    ? raiders[b.lastThief].name + ' got through! ' + counters[b.lastThief]
+    : 'Cover both trails and upgrade your nests.'
   dialog(
     won ? 'Hatchery safe!' : 'Try another plan!',
     `
     ${won ? stars(b.stars) : ''}
-    <div class="sub">${won ? b.life + ' hearts left' : 'Reached wave ' + (b.wave + 1)} · ${b.kills} raiders stopped</div>
-    <p>${b.bopHits} bop hits · ${b.stampedes} ${b.stampedes === 1 ? 'stampede' : 'stampedes'}</p>
-    ${b.saves ? `<p>${b.saves} clutch ${b.saves === 1 ? 'save' : 'saves'} · +${b.saves * 50} points</p>` : ''}
+    <div class="sub">${won ? b.eggs + (b.eggs === 1 ? ' egg safe' : ' eggs safe') : 'Reached wave ' + (b.wave + 1)} · ${b.kills} raiders stopped</div>
+    <p>${b.saves ? b.saves + (b.saves === 1 ? ' close save' : ' close saves') : b.hatched + ' dinos hatched'} · ${b.collected} berries gathered</p>
     <div class="score">${b.score.toLocaleString()} <span>${record.high ? 'New best!' : 'points'}</span></div>
     ${record.unlock.length ? `<p><b>Unlocked ${record.unlock.join(' · ')}</b></p>` : ''}
     ${!record.saved ? '<p>Storage unavailable. Your score lasts for this session.</p>' : ''}
-    <p>${won ? (b.stars === 3 ? 'Perfect defense! Call the next wave early to beat your score.' : 'Save all 20 hearts for three stars.') : 'Try blocking the bend with Tricera and sending Raptors to the crowd. Save Meteor for a breakthrough.'}</p>
+    <p>${won ? (b.stars === 3 ? 'Perfect defense! Play again for a new mix of waves.' : 'Try a new mix of waves. Save all 10 eggs for three stars.') : advice}</p>
     <div class="actions">${won && levels[b.map + 1] ? action('next', 'Next level', 'primary') : ''}
     ${action('retry', won ? 'Play again' : 'Try again', !won || !levels[b.map + 1] ? 'primary' : '')}
     ${action('levels', 'Levels & gear')}</div>`,

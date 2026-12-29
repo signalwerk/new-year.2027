@@ -18,6 +18,8 @@ export const skins = [
   [0xaecb32, 0xef4734, 0xffc43b],
   [0xf774ad, 0x7c238e, 0xffd44a],
   [0x973a95, 0x56205e, 0xffba91],
+  [0xd8431b, 0x54283d, 0xff9446],
+  [0x158eb2, 0x48246d, 0x6ee5e2],
 ]
 function crown(g: Part, y: number, r: number) {
   const c = group(g, 0.02, y, -0.04)
@@ -35,6 +37,99 @@ function crown(g: Part, y: number, r: number) {
 function crest(g: Part, x: number, y: number, z: number, r: number, c: number) {
   ball(g, c, x, y, z, r * 0.36, r, r * 0.63, 9).rotation.x = -0.52
 }
+// Exaggerated silhouettes keep the island bosses distinct at board scale.
+function leafMane(skull: Part) {
+  const mane = group(skull, 0, 0.07, -0.26)
+  for (let i = 0; i < 13; i++) {
+    const a = (i * tau) / 13
+    const l = group(mane)
+    l.rotation.z = a
+    const size = i % 2 ? 0.81 : 0.92
+    ball(l, i % 2 ? 0x03924f : 0x2cc449, 0, size * 0.79, -0.05, 0.214, size * 0.48, 0.109, 8).rotation.x =
+      -0.26
+    rod(l, 0xc0e544, vec(0, 0.57, 0.085), vec(0, size * 1.14, -0.032), 0.042, 0.011, 5)
+  }
+  for (const s of [-1, 1]) ball(skull, 0xf3224f, 0.57 * s, 0.41, 0.018, 0.116)
+}
+function lavaArmor(skull: Part, torso: Part, tail: Part) {
+  const rock = 0x39263d,
+    ember = 0xfe5012,
+    gold = 0xffc42c
+  stone(torso, ember, 0, 0.92, -0.14, 0.73, 0.615, 0.86, 1)
+  for (const z of [-0.59, -0.27, 0.07]) {
+    for (const s of [-1, 1]) {
+      stone(torso, rock, 0.4 * s, 1.07, z, 0.39, 0.34, 0.27)
+      rod(torso, gold, vec(0.52 * s, 1.14, z), vec(0.76 * s, 1.5, z - 0.18), 0.155, 0.025, 5)
+    }
+  }
+  // A tiny volcano with a glowing rim on Max's back.
+  cyl(torso, rock, 0, 1.53, -0.37, 0.36, 0.62, 0.67, 8)
+  hoop(torso, ember, 0, 1.85, -0.37, 0.305, 0.097, 8)
+  cyl(torso, gold, 0, 1.866, -0.37, 0.26, 0.26, 0.093, 8)
+  for (const s of [-1, 1]) {
+    const base = vec(0.44 * s, 0.28, 0.088),
+      elbow = vec(0.81 * s, 0.5, 0.09)
+    rod(skull, 0xff8421, base, elbow, 0.21, 0.159, 7)
+    rod(skull, gold, elbow, vec(0.928 * s, 0.875, 0.174), 0.16, 0.012, 7)
+    rod(tail, ember, vec(0, 0.19, -1), vec(s * 0.47, 0.18, -1), 0.239, 0.023, 6)
+  }
+  stone(skull, rock, 0, 0.414, -0.064, 0.67, 0.324, 0.587, 1)
+  for (const s of [-1, 0, 1]) {
+    const blade = group(skull, 0.306 * s, 0.52 - Math.abs(s) * 0.07, 0.179)
+    blade.rotation.z = -s * 0.34
+    stone(blade, ember, 0, 0.12, 0, 0.193, 0.312, 0.216)
+    stone(blade, gold, 0, 0.139, 0.124, 0.106, 0.172, 0.119)
+  }
+}
+function captain(skull: Part, torso: Part, tail: Part) {
+  const navy = 0x2a1946,
+    coral = 0xff4584,
+    gold = 0xffc127
+  // Curled tricorn, plume, golden anchor and two big cheek fins.
+  const hat = group(skull, 0, 0.551, -0.01)
+  hat.rotation.z = -0.106
+  ball(hat, navy, 0, 0.084, 0, 0.606, 0.38, 0.548)
+  for (const s of [-1, 1]) {
+    const brim = group(hat, 0.407 * s, 0.036, 0.084)
+    brim.rotation.z = 0.24 * s
+    ball(brim, gold, 0, 0, 0, 0.57, 0.136, 0.588, 10)
+    ball(brim, navy, 0, 0.069, 0, 0.55, 0.124, 0.574, 10)
+    for (let j = 0; j < 3; j++)
+      rod(
+        skull,
+        j % 2 ? 0xf767ab : coral,
+        vec(0.538 * s, 0.094, -0.05),
+        vec((0.916 - Math.abs(j - 1) * 0.12) * s, 0.43 - 0.265 * j, -0.27),
+        0.143,
+        0.03,
+        7,
+      )
+    rod(tail, coral, vec(0, 0.18, -0.92), vec(0.38 * s, 0.43, -1.23), 0.184, 0.01, 7)
+    ball(torso, 0x24f2de, 0.44 * s, 0.747, 0.03, 0.16, 0.13, 0.515, 9).rotation.z = 0.3 * s
+  }
+  ball(hat, gold, 0, 0.23, 0.479, 0.326, 0.324, 0.138, 10)
+  ball(hat, navy, 0, 0.23, 0.5, 0.273, 0.282, 0.143, 10)
+  hoop(hat, ivory, 0, 0.373, 0.644, 0.054, 0.025, 8).rotation.x = 0
+  box(hat, ivory, 0, 0.224, 0.657, 0.045, 0.24, 0.035)
+  for (const s of [-1, 1]) rod(hat, ivory, vec(0, 0.113, 0.652), vec(s * 0.129, 0.193, 0.625), 0.03, 0.046, 6)
+  ball(hat, coral, 0.56, 0.4, -0.105, 0.129, 0.39, 0.126, 9).rotation.z = -0.64
+  ball(hat, 0xff927e, 0.697, 0.382, -0.089, 0.099, 0.316, 0.095, 9).rotation.z = -1.09
+  ball(torso, navy, 0, 0.881, -0.24, 0.657, 0.607, 0.713)
+  for (let i = 0; i < 8; i++) {
+    const a = (i * tau) / 8
+    stone(
+      torso,
+      i % 2 ? 0x118bbd : 0x146eaa,
+      Math.sin(a) * 0.48,
+      1.185,
+      Math.cos(a) * 0.5 - 0.24,
+      0.245,
+      0.227,
+      0.241,
+    )
+  }
+  stone(torso, coral, 0, 1.41, -0.24, 0.36, 0.23, 0.33)
+}
 export type Toy = ReturnType<typeof toy>
 export function toy(type: number, hat = 0, small = false) {
   const orb: typeof ball = small
@@ -46,9 +141,9 @@ export function toy(type: number, hat = 0, small = false) {
     ank = type === 2,
     wing = type === 3 || type === 9,
     baby = type === 4,
-    bad = (type >= 5 && type <= 10) || type === 13,
+    bad = (type >= 5 && type <= 10) || type >= 13,
     heavy = type === 7
-  const quad = tri || ank || heavy || type === 11
+  const quad = tri || ank || heavy || type === 11 || type === 14
   const root = group(),
     body = group(root),
     torso = group(body),
@@ -260,7 +355,12 @@ export function toy(type: number, hat = 0, small = false) {
     if (ank) rod(skull, ivory, vec(s * 0.53, 0.13, -0.02), vec(s * 0.86, 0.25, -0.11), 0.13, 0)
   }
   if (tri) rod(skull, ivory, vec(0, 0.1, 0.712), vec(0, 0.444, 0.89), 0.127, 0.008)
-  if (type === 8 || hat === 2) crown(skull, 0.655, 0.32)
+  if (type === 8) {
+    leafMane(skull)
+    crown(skull, 0.815, 0.421)
+  } else if (type === 14) lavaArmor(skull, torso, tail)
+  else if (type === 15) captain(skull, torso, tail)
+  else if (hat === 2) crown(skull, 0.655, 0.32)
   if (hat === 3) {
     // Wrap the shades round the brow so the side view still reads at toy scale.
     for (const s of [-1, 1]) {
@@ -333,6 +433,10 @@ export function animate(
   hit = 0,
   joy = false,
 ) {
+  // Every actor of a species shares this rig. Reset expressive joints
+  // before posing it so a reaction never carries over to the next toy.
+  m.head.scale.setScalar(1)
+  m.head.rotation.z = 0
   const t = time * 3.15 + phase * 23.4,
     stride = walk * 5.7,
     jump = joy ? Math.abs(Math.sin(t * 1.8)) * 0.63 : 0
@@ -423,11 +527,68 @@ export function pad(g: Part) {
     box(g, 0xfffee3, 0, 0.493, 0, i ? 0.96 : 0.32, 0.112, i ? 0.32 : 0.96)
   }
 }
+// Arrange the three tiers facing the camera, with the third item
+// raised behind its neighbours so every upgrade can be counted.
+function cluster(rank: number) {
+  if (rank === 1) return [{ x: 0, y: 0, z: 0, r: 1 }]
+  const pair = [-1, 1].map((side) => ({
+    x: side * (rank === 2 ? 0.427 : 0.456),
+    y: 0,
+    z: rank === 2 ? 0 : 0.246,
+    r: rank === 2 ? 0.764 : 0.68,
+  }))
+  if (rank === 3) pair.push({ x: 0, y: 0.242, z: -0.38, r: 0.77 })
+  return pair
+}
+function berryPlant(g: Part) {
+  for (let k = 0; k < 6; k++) {
+    const a = (k * tau) / 6
+    const leaf = ball(
+      g,
+      k % 2 ? 0x45b030 : 0x21883c,
+      0.39 * Math.sin(a),
+      0.754,
+      0.39 * Math.cos(a),
+      0.31,
+      0.32,
+      0.479,
+      8,
+    )
+    leaf.rotation.set(-0.42, a, 0, 'YXZ')
+  }
+  for (const side of [-1, 1]) {
+    ball(g, 0x86d129, side * 0.31, 1.006, 0, 0.3, 0.288, 0.37, 8)
+    ball(g, 0xcc103e, side * 0.33, 0.937, 0.38, 0.206, 0.227, 0.224, 10)
+  }
+  ball(g, 0xfc1b50, 0, 1.265, 0, 0.42, 0.443, 0.412)
+  ball(g, 0xffba9a, -0.156, 1.524, 0.277, 0.089, 0.095, 0.074, 7)
+  for (const side of [-1, 1])
+    ball(g, 0x95df2d, 0.164 * side, 1.7, 0, 0.229, 0.086, 0.11).rotation.z = 0.48 * side
+}
+function seedHead(g: Part) {
+  ball(g, 0x328a48, 0, 0, 0, 0.565, 0.56, 0.594)
+  const tip = group(g, 0, 0.02, 0.5)
+  tip.rotation.x = Math.PI / 2 - 0.16
+  cyl(tip, 0x9dd32a, 0, 0, 0, 0.417, 0.29, 0.67)
+  hoop(tip, 0xffd036, 0, 0.35, 0, 0.388, 0.106)
+  cyl(tip, ink, 0, 0.35, 0, 0.316, 0.33, 0.02)
+  for (const j of [-1, 1]) ball(g, ink, j * 0.355, 0.19, 0.403, 0.063, 0.105, 0.064)
+  crest(g, 0, 0.59, 0, 0.225, 0x8cd329)
+}
 export function tower(g: Part, type: number, rank = 1) {
-  if (type < 4) {
+  const heads: Part[] = []
+  const spots = cluster(rank)
+  if (type === 8) {
+    basket(g, 0.778)
+    for (const { x, y, z, r } of spots) {
+      const plant = group(g, x, 0.52 * (1 - r) + y, z)
+      plant.scale.setScalar(r)
+      berryPlant(plant)
+    }
+  } else if (type < 4 || type === 6 || type === 7) {
     basket(g, 0.78)
-    speckled(g, 0, 0.77, 0, 0.47, skins[type][0], 0.18)
-    for (const s of [-1, 1]) speckled(g, s * 0.416, 0.614, 0.18, 0.268, skins[type][0], -0.3 * s)
+    for (const { x, y, z, r } of spots)
+      speckled(g, x, 0.714 + r * 0.203 + y, z, 0.522 * r, skins[type >= 6 ? type + 5 : type][0], -0.37 * x)
   } else if (type === 4) {
     cyl(g, 0x8a4126, 0, 0.48, 0, 0.51, 0.794, 0.88, 9)
     for (let j = 0; j < 9; j++) {
@@ -448,14 +609,14 @@ export function tower(g: Part, type: number, rank = 1) {
       leaf.rotation.order = 'YXZ'
       leaf.rotation.set(-0.33, a, 0)
     }
-    ball(g, 0x328a48, 0, 1.38, 0, 0.565, 0.56, 0.594)
-    const tip = group(g, 0, 1.4, 0.5)
-    tip.rotation.x = Math.PI / 2 - 0.16
-    cyl(tip, 0x9dd32a, 0, 0, 0, 0.417, 0.29, 0.67)
-    hoop(tip, 0xffd036, 0, 0.35, 0, 0.388, 0.106)
-    cyl(tip, ink, 0, 0.35, 0, 0.316, 0.33, 0.02)
-    for (const j of [-1, 1]) ball(g, ink, j * 0.355, 1.57, 0.403, 0.063, 0.105, 0.064)
-    crest(g, 0, 1.97, 0, 0.225, 0x8cd329)
+    for (const { x, y, z, r } of spots) {
+      const head = group(undefined, x * 1.115, 1.42 + y * 1.64, z)
+      head.scale.setScalar(r)
+      seedHead(head)
+      bake(head)
+      heads.push(head)
+      rod(g, 0x349338, vec(0, 0.75, 0), head.position, 0.17, 0.13)
+    }
   } else {
     for (let j = 0; j < 11; j++) {
       const a = (j * tau) / 11
@@ -463,9 +624,24 @@ export function tower(g: Part, type: number, rank = 1) {
     }
     cyl(g, 0x211635, 0, 0.25, 0, 0.825, 0.88, 0.26, 16)
     hoop(g, 0x684581, 0, 0.384, 0, 0.587, 0.062)
-    for (const j of [-1, 1]) ball(g, 0x9c69c7, j * 0.263, 0.384, j * 0.245, 0.157)
-    ball(g, 0x602c92, 0, 0.5, 0, 0.295)
+    for (const { x, y, z, r } of spots) {
+      ball(g, 0x7a39ab, x, 0.435 + y * 0.43, z, 0.371 * r, 0.308 * r, 0.371 * r)
+      ball(
+        g,
+        0xda98ff,
+        x - 0.101 * r,
+        0.435 + y * 0.43 + 0.234 * r,
+        z + 0.09 * r,
+        0.12 * r,
+        0.078 * r,
+        0.108 * r,
+        7,
+      )
+    }
   }
-  if (rank > 1)
-    for (let i = 0; i < rank - 1; i++) stone(g, 0xffd028, (i - (rank - 2) * 0.5) * 0.42, 0.49, 0.915, 0.238)
+  if (rank > 1) hoop(g, rank === 3 ? 0xffb617 : 0xffefbe, 0, 0.444, 0, 0.79, 0.055)
+  if (rank === 3) hoop(g, 0xffd324, 0, 0.263, 0, 0.775, 0.055)
+  bake(g)
+  for (const head of heads) g.add(head)
+  return heads
 }

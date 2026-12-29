@@ -19,7 +19,8 @@ export const teams = {
     color: '#56a721',
     edge: '#285924',
     shape: 'M32 3Q61 3 61 29Q61 48 32 61Q3 48 3 29Q3 3 32 3Z',
-    symbol: 'M32 48Q9 32 15 22Q22 13 32 23Q42 13 49 22Q55 32 32 48Z',
+    symbol:
+      'M16 37C16 23 25 12 32 12S48 24 48 37Q48 51 32 51Q16 51 16 37ZM24 28a4 4 0 1 0 8 0a4 4 0 1 0-8 0M34 38a5 5 0 1 0 10 0a5 5 0 1 0-10 0Z',
   },
 }
 export type Team = keyof typeof teams
@@ -34,14 +35,17 @@ const badge = ({ color, edge, shape, symbol }: typeof teams.ally) =>
   symbol +
   '"/>'
 const glyphs = {
+  egg: '<path d="M8 39C8 22 20 3 32 3S56 22 56 39Q56 60 32 60Q8 60 8 39" stroke="#55291c" stroke-width="4" fill="#ffefb4"/><path d="M13 45Q44 52 46 17Q53 26 53 40Q52 57 32 57Q17 57 13 45" fill="#fbc04d"/><g fill="#ff8723"><ellipse cx="25" cy="21" rx="7" ry="8"/><circle cx="42" cy="34" r="8"/><circle cx="21" cy="42" r="5"/></g><path d="M15 33Q15 23 23 15" stroke="#fff" stroke-width="5" fill="none"/>',
+  lineup:
+    '<g stroke="#292443" stroke-width="3.5"><rect x="7" y="11" width="29" height="44" rx="6" transform="rotate(-14 20 31)" fill="#68a7ff"/><rect x="26" y="11" width="29" height="44" rx="6" transform="rotate(14 40 31)" fill="#95ec51"/><rect x="14" y="6" width="36" height="49" rx="6" fill="#fff2b2"/><path d="M32 14L36 24L46 25L38 32L41 42L32 36L23 42L26 32L18 25L28 24Z" stroke="#a25218" fill="#ffb823"/></g>',
+
   ally: badge(teams.ally),
   foe: badge(teams.foe),
   pip: badge(teams.pip),
-  bop: '<circle cx="32" cy="32" r="27" fill="#34e4ff" stroke="#113878" stroke-width="5"/><path d="M11 37Q33 58 53 27Q54 51 32 54Q15 53 11 37" fill="#1594fa"/><ellipse cx="24" cy="21" rx="11" ry="7" transform="rotate(-35 24 21)" fill="#fff"/>',
   berry:
     '<g stroke="#612034" stroke-width="3.5"><path d="M31 29Q4 34 7 12Q22 8 31 20Q28 5 46 3Q53 15 40 23Q49 13 59 19Q59 35 36 33Z" fill="#68c820"/><circle cx="20" cy="36" r="14" fill="#ff3870"/><circle cx="44" cy="33" r="14" fill="#ef164e"/><circle cx="34" cy="46" r="15" fill="#de1150"/></g><circle cx="31" cy="43" r="10" fill="#ff4065"/><g fill="#ffe3d8"><circle cx="16" cy="31" r="4"/><circle cx="42" cy="28" r="4"/><circle cx="28" cy="41" r="4"/></g><path d="M13 16L24 20L18 15Z M34 16L41 8L41 12Z" fill="#ceff49"/>',
-  heart:
-    '<path fill="#ca1940" stroke="#64202b" stroke-width="4" d="M32 58C27 56 3 39 3 23C3 7 20 1 32 15C45 1 61 7 61 23C61 38 39 55 32 58Z"/><path fill="#ff4055" d="M32 50C20 42 5 30 7 20C9 8 24 8 32 19C46 2 60 13 56 26Q51 40 32 50Z"/><path stroke="#ffdbca" fill="none" stroke-width="5" d="M13 23Q14 16 20 16"/>',
+  nestEgg:
+    '<path d="M8 39C8 22 20 3 32 3S56 22 56 39Q56 60 32 60Q8 60 8 39" stroke="#321c19" stroke-width="4" fill="#fff8d6"/><path d="M13 45Q44 52 46 17Q53 26 53 40Q52 57 32 57Q17 57 13 45" fill="#e8ce90"/><g fill="#10ba9d"><ellipse cx="25" cy="21" rx="7" ry="8"/><circle cx="42" cy="34" r="8"/><circle cx="21" cy="42" r="5"/></g><path d="M15 33Q15 23 23 15" stroke="#fff" stroke-width="5" fill="none"/>',
   wave: '<path d="M16 12Q27 2 41 11Q52 17 59 11L55 40Q47 47 34 39Q20 33 12 40Z" fill="#f76032" stroke="#552b1e" stroke-width="4"/><path d="M19 14Q28 9 39 15Q47 20 56 16L54 25Q46 31 35 24Q28 18 17 24Z" fill="#ffab2f"/><path d="M10 57L17 8" stroke="#552b1e" stroke-width="9"/><path d="M10 55L17 10" stroke="#ffd185" stroke-width="4"/><circle cx="17" cy="8" r="6" fill="#ffdc49" stroke="#633522" stroke-width="3"/>',
   sound:
     '<path d="M6 25H16L32 12V52L16 39H6Z"/><path d="M41 23Q50 32 41 41M50 15Q65 32 50 49" stroke-width="6" fill="none"/>',
@@ -53,8 +57,6 @@ const glyphs = {
   x: '<path d="M14 14L50 50M14 50L50 14" stroke-width="11"/>',
   star: '<path d="M32 4L41 21L61 24L46 39L50 59L32 49L14 59L18 39L3 24L23 21Z" stroke="#a2501c" stroke-width="4" fill="#ffcf26"/><path d="M32 10L33 32L10 26L26 25Z" fill="#fffc89"/>',
   map: '<path fill="#fff6c5" d="M4 12L23 4L41 11L57 7L61 50L43 57L23 50L7 58Z" stroke="#542e1e" stroke-width="4"/><path d="M23 7L41 13L43 54L23 48Z" fill="#ebba6b"/><path d="M8 18L19 12L20 24L32 21L34 32L13 42ZM35 43L55 31L57 47L43 52Z" fill="#8ccb39"/><path d="M14 47C36 38 13 32 39 32" stroke="#964721" stroke-width="3" stroke-dasharray="3 5" fill="none"/><path fill="#ff413c" stroke-width="3" stroke="#762623" d="M44 34S32 22 32 15A12 12 0 0 1 56 15Q56 22 44 34Z"/><circle fill="#fff6dc" cx="44" cy="15" r="5"/>',
-  meteor:
-    '<path fill="#ff8828" stroke="#7d3020" stroke-width="3" d="M12 22L52 4L42 22L60 13L41 53Z"/><circle cx="24" cy="41" r="19" fill="#ffcd34" stroke="#7d3020" stroke-width="3"/><circle cx="24" cy="41" r="13" fill="#b84232"/><circle cx="20" cy="36" r="5" fill="#f3793c"/>',
   rally:
     '<path d="M14 12L51 5L46 22L61 36L16 42Z" fill="#48beff" stroke="#124978" stroke-width="4"/><path fill="#fff" d="M34 13L37 20L44 21L38 26L39 34L32 30L25 34L27 26L22 21L30 20Z"/><path d="M16 57L12 8" stroke="#592716" stroke-width="9"/><path d="M16 57L12 8" stroke="#ffcf75" stroke-width="5"/><circle cx="12" cy="8" r="6" fill="#ffdd57"/>',
   lock: '<path d="M17 30V20A15 15 0 0 1 47 20V30" fill="none" stroke-width="7"/><rect x="9" y="25" width="46" height="33" rx="6"/>',

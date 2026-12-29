@@ -1,19 +1,25 @@
-import { teams, type Team } from './art'
+import { EVENT_WARNING } from './surprises'
+import { icon, teams, type Team } from './art'
 import {
   LAST_BEND,
+  NEAR_EGGS,
+  WINDUP,
+  DASH,
   BURROW_DISTANCE,
-  ROAR_WARNING,
+  BOSS_WARNING,
   RUN_TIME,
+  rankPrice,
+  type Drop,
   type Dino,
   type Enemy,
   type FX,
   type Squad,
 } from './battle'
-import { dist, lerp, nearest, raiders, roster, type Point } from './levels'
+import { isBoss, bosses, dist, lerp, nearest, raiders, roster, type Point } from './levels'
 import { type View } from './view'
 import { tau } from './shapes'
 
-export type Choice = { type?: number; site?: number; squad?: Squad; power?: 'meteor' | 'rally' }
+export type Choice = { type?: number; site?: number; squad?: Squad; power?: 'rally' }
 type Pix = { x: number; y: number }
 type Burst = FX & { start: number; life: number }
 const cream = '#fffae0',
@@ -32,11 +38,17 @@ export class Effects {
   px = 1
   aim?: Point
   constructor(public view: View) {
+    this.berry.src =
+      'data:image/svg+xml,' +
+      encodeURIComponent(
+        icon('berry').replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" '),
+      )
     this.canvas.id = 'effects'
     document.getElementById('world')!.after(this.canvas)
     this.resize()
   }
   resize() {
+    this.purse = undefined
     this.px = Math.min(2, devicePixelRatio)
     this.canvas.width = this.view.w * this.px
     this.canvas.height = this.view.h * this.px
@@ -47,20 +59,32 @@ export class Effects {
   }
   add(e: FX, t: number) {
     const life =
-      e.type === 'coin' || e.type === 'heart' || e.type === 'flag' || e.type === 'save'
+      e.type === 'coin' || e.type === 'stolen' || e.type === 'flag' || e.type === 'bonk' || e.type === 'save'
         ? 1.05
         : e.type === 'hit'
           ? 0.21
           : e.type === 'win'
             ? 4
             : 0.61
-    // Keep the impact ring but leave room for the more important message.
-    const special =
-      e.type === 'bop' &&
-      this.particles.some(
-        (p) => (p.type === 'save' || p.type === 'silence') && dist(p.spot, e.spot) < 1.8 && t - p.start < 0.6,
-      )
-    this.particles.push({ ...e, value: special ? 0 : e.value, life, start: t })
+    if (e.type === 'coin') {
+      const rect = document.getElementById('money')!.getBoundingClientRect()
+      this.purse = { x: rect.left - 12, y: rect.top + rect.height / 2 }
+    }
+    // Group simultaneous thefts into one readable count above the basket.
+    if (e.type === 'stolen') {
+      const loss = this.particles.find((p) => p.type === 'stolen' && t - p.start < p.life)
+      if (loss) {
+        loss.value += e.value
+        loss.start = t
+        return
+      }
+    }
+    if (e.type === 'save' || e.type === 'bonk') {
+      // Keep several last-second stops in the same scrum to a single caption.
+      if (this.particles.some((p) => p.type === e.type && t - p.start < 0.8 && dist(e.spot, p.spot) < 3.6))
+        return
+    }
+    this.particles.push({ ...e, life, start: t })
   }
   private circle(o: Pix, r: number, c: string, ry = r) {
     const ctx = this.ctx
@@ -125,16 +149,14 @@ export class Effects {
   marker(a: Dino | Enemy) {
     const enemy = 'kind' in a
     const height = enemy
-      ? raiders[a.kind].size * 1.89 +
-        (a.kind === 'glider' ? 1.15 : 0) +
-        (a.jump ? Math.sin((Math.PI * a.jump) / 0.48) * 1.54 : 0)
-      : (a.squad.site < 0 ? 2.11 : 1.62) + (a.squad.type === 3 ? 1.19 : 0)
-    const q = this.view.project(a, height)
-    q.y -= this.badgeSize * 0.36
+      ? raiders[a.kind].size * (isBoss(a.kind) ? 2.16 : 1.655) + this.view.raiderLift(a)
+      : (a.squad.site < 0 ? 1.8 : 1.13) + this.view.dinoLift(a)
+    const q = this.view.project(this.view.actorPoint(a), height)
+    q.y -= this.badgeSize * (enemy && isBoss(a.kind) ? 0.72 : enemy && a.hp < a.max ? 0.6 : 0.36)
     return q
   }
   get badgeSize() {
-    return Math.min(24, Math.max(15, this.view.scale * 0.53))
+    return Math.min(21, Math.max(13.5, this.view.scale * 0.46))
   }
   private badge(team: Team, q: Pix, size: number, title = '', shift = 0) {
     const ctx = this.ctx,
@@ -183,7 +205,11 @@ export class Effects {
       sc = v.scale
     const size = Math.min(27, Math.max(17, sc * 0.643))
     for (const [i, path] of v.game.level.paths.entries()) {
-      for (let at = 2.4 + ((t * 1.5) % 3.15); at < path.length - (i ? 12 : 5); at += 3.15) {
+      for (
+        let at = 2.4 + ((t * 1.5) % 3.15);
+        at < path.length - (v.game.map ? 1.8 : i ? 12 : 5);
+        at += 3.15
+      ) {
         if (v.game.dinos.some((d) => dist(path.at(at), d) < 1.36)) continue
         const q = v.project(path.at(at)),
           next = v.project(path.at(at + 0.3))
@@ -212,7 +238,9 @@ export class Effects {
     }
     const q = v.project(v.baby.root.position, 3.12)
     q.y -= size * 0.55 + 2 * Math.sin(t * 3)
-    this.badge('pip', q, size, labels ? 'Protect Pip!' : '', v.portrait ? 0 : 0.58 * sc)
+    // Later maps put pads beside the nursery. Keep those touch targets clear.
+    const compact = v.portrait && v.game.map > 0
+    this.badge('pip', q, size, labels && !compact ? 'Guard eggs' : '', v.portrait ? 0 : 0.58 * sc)
   }
   private herd(t: number) {
     const v = this.view,
@@ -237,6 +265,158 @@ export class Effects {
       }
     }
   }
+  private berry = new Image()
+  private purse?: Pix
+  lootPoint(d: Drop) {
+    const bounce = Math.min(1, d.age / 0.43)
+    const q = this.view.project(d.from ? lerp(d.from, d, 1 - (1 - bounce) ** 2) : d, d.from ? 0.43 : 1.35)
+    const sc = this.view.scale
+    q.y -= Math.sin(bounce * Math.PI) * sc * 0.68 + Math.sin(d.age * 3.2 + d.id) * 2.4 + 7
+    return q
+  }
+  private fruit(q: Pix, r: number) {
+    if (this.berry.naturalWidth) this.ctx.drawImage(this.berry, q.x - r, q.y - r, r * 2, r * 2)
+    else this.circle(q, r, '#ff2451')
+  }
+  private drawLoot(d: Drop) {
+    const ctx = this.ctx,
+      q = this.lootPoint(d)
+    const r =
+      Math.min(20, Math.max(12, this.view.scale * 0.424)) *
+      (1 + 0.164 * Math.sin(Math.min(1, d.age / 0.38) * Math.PI))
+    if (d.ttl < 3) ctx.globalAlpha = 0.77 + Math.sin(d.ttl * 10) * 0.23
+    this.circle({ x: q.x, y: q.y + 1 }, r + 2.14, '#793128')
+    this.circle(q, r + 0.6, '#ffe443')
+    this.circle(q, r - 1.84, '#ffffd5')
+    this.fruit(q, r * 0.98)
+    if (d.value > 4)
+      this.label({ x: q.x + r * 0.69, y: q.y + r * 0.95 }, String(d.value), cream, Math.max(12, r * 0.87))
+    this.star(q.x - r * 0.77, q.y - r * 0.62, r * (0.24 + 0.13 * Math.cos(d.age * 6)), cream, d.age)
+    ctx.globalAlpha = 1
+  }
+  nestPoint(s: Squad) {
+    const q = this.view.project(
+      this.view.game.level.sites[s.site],
+      (s.type === 8 ? 2.52 : 2.07) + (s.rank === 3 ? 0.28 : 0),
+    )
+    q.y -= this.view.portrait ? 8 : 5
+    return q
+  }
+  hasClock(s: Squad, selected?: Squad) {
+    const b = this.view.game
+    const r = roster[s.type]
+    return !!r.interval && (b.state !== 'ready' || s === selected) && (!r.count || b.count(s) < r.cap)
+  }
+  private clock(s: Squad) {
+    const b = this.view.game,
+      ctx = this.ctx,
+      r = Math.max(8, Math.min(13, this.view.scale * 0.29))
+    const q = this.nestPoint(s)
+    const left = 1 - s.timer / b.period(s.type, s.rank)
+    ctx.save()
+    ctx.translate(q.x, q.y)
+    ctx.scale(r, r)
+    ctx.fillStyle = '#133b58'
+    ctx.strokeStyle = '#fff8cd'
+    ctx.lineWidth = 0.13
+    ctx.beginPath()
+    ctx.roundRect(-1.82, -0.95, 3.64, 1.9, 0.9)
+    ctx.fill()
+    ctx.stroke()
+    const cx = -0.83
+    this.circle({ x: cx, y: 0 }, 0.64, '#386e86')
+    ctx.beginPath()
+    ctx.lineWidth = 0.28
+    ctx.strokeStyle = s.type === 8 ? '#ff78ab' : '#8bfff7'
+    ctx.arc(cx, 0, 0.552, -Math.PI * 0.5, tau * left - Math.PI * 0.5)
+    ctx.stroke()
+    ctx.font = '1.27px "Lilita One"'
+    ctx.fillStyle = cream
+    ctx.fillText(Math.ceil(s.timer) + 's', 0.64, 0.4, 1.65)
+    ctx.restore()
+  }
+  private upgradeArrow(s: Squad) {
+    const q = this.view.project(this.view.game.level.sites[s.site], 0.43)
+    const ctx = this.ctx,
+      sc = this.view.scale,
+      r = Math.max(7.5, sc * 0.275)
+    ctx.save()
+    ctx.translate(q.x + sc * 0.59, q.y + sc * 0.32)
+    ctx.scale(r, r)
+    ctx.beginPath()
+    ctx.moveTo(0, -0.92)
+    ctx.lineTo(0.92, 0.06)
+    ctx.lineTo(0.45, 0.06)
+    ctx.lineTo(0.45, 0.79)
+    ctx.lineTo(-0.45, 0.79)
+    ctx.lineTo(-0.45, 0.06)
+    ctx.lineTo(-0.92, 0.06)
+    ctx.closePath()
+    ctx.strokeStyle = '#244521'
+    ctx.lineWidth = 0.48
+    ctx.stroke()
+    ctx.strokeStyle = cream
+    ctx.lineWidth = 0.2
+    ctx.stroke()
+    ctx.fillStyle = '#9bff2e'
+    ctx.fill()
+    ctx.restore()
+  }
+  private bubble(q: Pix, r: number, t: number) {
+    const ctx = this.ctx
+    const glaze = ctx.createRadialGradient(q.x - r * 0.22, q.y - r * 0.22, 0, q.x, q.y, r)
+    glaze.addColorStop(0, '#e1ffff08')
+    glaze.addColorStop(0.73, '#23cbff33')
+    glaze.addColorStop(1, '#73f4ffe6')
+    ctx.beginPath()
+    ctx.arc(q.x, q.y, r, 0, tau)
+    ctx.fillStyle = glaze
+    ctx.fill()
+    ctx.strokeStyle = '#cefbff'
+    ctx.lineWidth = Math.max(1.1, r * 0.075)
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.arc(q.x, q.y, r * 0.77, 3.7, 4.44)
+    ctx.strokeStyle = '#fff'
+    ctx.lineWidth = r * 0.128
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.arc(q.x, q.y, r * 0.88, 0.61, 1.51)
+    ctx.strokeStyle = '#ffaeef'
+    ctx.stroke()
+    this.star(q.x + r * 0.68, q.y - r * 0.59, r * 0.22, cream, t * 2)
+  }
+  private hazard(t: number) {
+    const v = this.view,
+      s = v.game.surprise
+    if (!s?.visible || s.age >= 0) return
+    const color = s.kind === 'bay' ? '#2ceafd' : s.kind === 'lava' ? '#ff5a23' : '#ffe075'
+    const progress = 1 + s.age / EVENT_WARNING
+    this.ring(s.center, s.radius, color, t, 0.13 + progress * 0.09, true)
+    if (s.kind === 'jungle') {
+      const ctx = this.ctx
+      for (let i = 0; i < 6; i++) {
+        const f = 0.1 + i * 0.138 + ((progress * 0.18) % 0.138)
+        const a = v.project(s.at(f)),
+          b = v.project(s.at(f + 0.02))
+        ctx.save()
+        ctx.translate(a.x, a.y)
+        ctx.rotate(Math.atan2(b.y - a.y, b.x - a.x))
+        ctx.scale(v.scale * 0.38, v.scale * 0.38)
+        ctx.beginPath()
+        ctx.moveTo(-0.49, -0.83)
+        ctx.lineTo(0.49, 0)
+        ctx.lineTo(-0.49, 0.83)
+        ctx.strokeStyle = '#803f1d'
+        ctx.lineWidth = 0.81
+        ctx.stroke()
+        ctx.strokeStyle = color
+        ctx.lineWidth = 0.47
+        ctx.stroke()
+        ctx.restore()
+      }
+    } else this.ring(s.center, s.radius * progress, color, t, 0.095)
+  }
   draw(t: number, choice: Choice) {
     const view = this.view,
       b = view.game,
@@ -255,10 +435,12 @@ export class Effects {
           this.ring(o, 1 + Math.sin(5 * t) * 0.058, on ? gold : cream, t, on ? 0.23 : 0.12, false, 0.23)
         if (on && choice.type !== undefined) {
           const item = roster[choice.type]
-          this.ring(item.count ? nearest(b.level, o).point : o, item.range, cream, t, 0.09, true)
+          if (item.range)
+            this.ring(item.count ? nearest(b.level, o).point : o, item.range, cream, t, 0.09, true)
         }
       })
     }
+    if (b.state === 'fight') this.hazard(t)
     if (b.state === 'fight' && b.pulse <= 1.7)
       for (const zone of b.level.zones) {
         const c = b.map === 1 ? '#ff602c' : '#21e8ff'
@@ -268,22 +450,14 @@ export class Effects {
     const s = choice.squad
     if (s) {
       const loc = roster[s.type].count ? s.post : b.level.sites[s.site]
-      this.ring(loc, b.range(s), blue, t, 0.115, true)
+      if (s.type !== 8) this.ring(loc, b.range(s), blue, t, 0.115, true)
       if (s.site >= 0) this.ring(b.level.sites[s.site], 1.02, gold, t, 0.14)
       for (const d of b.dinos) if (d.squad === s && !d.down) this.ring(d, 0.728, cream, t, 0.184)
     }
     if (b.order) this.ring(b.order, 1.72 + 0.13 * Math.sin(t * 6), blue, t, 0.11, true)
     if (choice.power && this.aim) {
       const { point, distance } = nearest(b.level, this.aim)
-      if (distance < 3.6)
-        this.ring(
-          point,
-          choice.power === 'meteor' ? 3.3 : 1.9,
-          choice.power === 'meteor' ? '#ff652c' : blue,
-          t,
-          0.24,
-          true,
-        )
+      if (distance < 3.6) this.ring(point, 1.9, blue, t, 0.24, true)
     }
     if (b.hit) {
       const vignette = ctx.createRadialGradient(
@@ -301,57 +475,67 @@ export class Effects {
       ctx.fillRect(0, 0, view.w, view.h)
       ctx.globalAlpha = 1
     }
-    if (b.impact) {
-      this.ring(b.impact, 3.3, '#ff9c19', t, 0.21)
-      const o = project(b.impact),
-        a = b.countdown / 0.62
-      for (let j = 7; j >= 0; j--) {
-        const k = a + 0.026 * j
-        this.circle(
-          { x: o.x + sc * k * 4, y: o.y - sc * (k * 8 + 0.25) },
-          sc * (0.691 - j * 0.074),
-          j > 3 ? '#ff822f' : gold,
-        )
-      }
-      this.circle({ x: o.x + sc * a * 4, y: o.y - sc * (a * 8 + 0.25) }, sc * 0.5, '#af4541')
-    }
     const red: Pix[] = [],
       shields: Pix[] = []
-    // Avoid drawing two almost identical symbols in exactly the same spot.
-    const distinct = (q: Pix, group: Pix[]) => {
-      if (group.some((p) => Math.hypot(q.x - p.x, q.y - p.y) < this.badgeSize * 0.79)) return false
+    // Packed allies share a shield so their faces stay visible in a crowd.
+    const distinct = (q: Pix, group: Pix[], spacing: number) => {
+      if (group.some((p) => Math.hypot(q.x - p.x, q.y - p.y) < this.badgeSize * spacing)) return false
       group.push(q)
       return true
     }
+    const lead = b.leader
     for (const e of b.enemies) {
       if (e.hp <= 0) continue
-      const h =
-        raiders[e.kind].size * 1.94 +
-        (e.kind === 'glider' ? 1.12 : 0) +
-        (e.jump ? Math.sin((tau * 0.5 * e.jump) / 0.48) * 1.54 : 0)
+      const lift = view.raiderLift(e)
+      const h = raiders[e.kind].size * (isBoss(e.kind) ? 2.16 : 1.68) + lift
       const mark = this.marker(e)
-      if (e.left <= LAST_BEND && !b.done) {
+      if (e === lead && e.left <= NEAR_EGGS && !b.done) {
+        const danger = e.left <= LAST_BEND
         const pulse = 0.5 + Math.sin(t * 11) * 0.5
-        this.ring(e, 0.89 + pulse * 0.2, '#fe2042', t, 0.126 + pulse * 0.13, true)
-        this.circle(mark, this.badgeSize * (0.73 + 0.22 * pulse), '#fff38bc4')
-      }
-      if (e.frozen) {
-        const q = project(e, e.kind === 'glider' ? 1.82 : 0.69)
-        this.circle(q, sc * raiders[e.kind].size, '#74eeff80')
-        this.ring(e, raiders[e.kind].size * 0.84, '#92fdff', t, 0.17)
+        this.ring(
+          view.actorPoint(e),
+          Math.max(e.radius, 0.73) + 0.15 + pulse * 0.13,
+          danger ? '#fe2042' : '#ffae20',
+          t,
+          0.13 + pulse * 0.06,
+          true,
+          lift + 0.16,
+        )
+        this.circle(mark, this.badgeSize * (0.71 + 0.14 * pulse), danger ? '#ffeb67' : '#ffeb6799')
       }
       if (e.slow) this.ring(e, 0.54, '#8448c7', t, 0.24)
-      if (e.hp < e.max || e.kind === 'boss')
-        this.bar(e, h - 0.32, raiders[e.kind].size * 1.235, e.hp / e.max, '#ff5251')
-      if (e.kind === 'boss') {
-        if (e.roar <= ROAR_WARNING) {
-          this.ring(e, 3.3, '#ff2244', t, 0.15 + 0.055 * Math.sin(t * 16), true)
-          this.ring(e, 3.3 * (1 - e.roar / ROAR_WARNING), '#ff8665', t, 0.17)
-        }
+      if (e.hp < e.max || isBoss(e.kind))
+        this.bar(view.actorPoint(e), h - 0.32, raiders[e.kind].size * 1.235, e.hp / e.max, '#ff5251')
+      if (isBoss(e.kind) && e.skill <= BOSS_WARNING) {
+        const center = e.leap ? b.level.paths[e.lane].at(e.leap.to, e.offset) : e
+        const reach = bosses[e.kind].reach
+        const color = e.kind === 'splash' ? '#3eeeff' : e.kind === 'magma' ? '#ff7d19' : '#f53146'
+        this.ring(center, reach, color, t, 0.12 + 0.035 * Math.sin(t * 13), true)
+        this.ring(center, reach * (1 - e.skill / BOSS_WARNING), color, t, 0.12)
       }
-      if (!b.done && (distinct(mark, red) || e.kind === 'boss'))
-        this.badge('foe', mark, this.badgeSize * (e.kind === 'boss' ? 1.27 : 1))
-      if (e.kind === 'bull' && e.hp < e.max * 0.5 && e.moving) {
+      if (!b.done && (distinct(mark, red, 1.52) || e === lead || isBoss(e.kind)))
+        this.badge('foe', mark, this.badgeSize * (isBoss(e.kind) ? 1.27 : 1))
+      if (e.charge > DASH) {
+        const path = b.level.paths[e.lane]
+        const progress = 1 - (e.charge - DASH) / WINDUP
+        // Three chalk chevrons show the runner's line before it takes off.
+        for (let i = 0; i < 3; i++) {
+          const s = e.s + i * 1.04 + 1.33
+          const tip = project(path.at(s + 0.38, e.offset))
+          const a = project(path.at(s, e.offset - 0.36))
+          const c = project(path.at(s, e.offset + 0.36))
+          ctx.beginPath()
+          ctx.moveTo(a.x, a.y)
+          ctx.lineTo(tip.x, tip.y)
+          ctx.lineTo(c.x, c.y)
+          ctx.strokeStyle = '#9b2331'
+          ctx.lineWidth = Math.max(6, sc * 0.23)
+          ctx.stroke()
+          ctx.lineWidth *= 0.52
+          ctx.strokeStyle = i / 3 <= progress ? '#ffeb5c' : cream
+          ctx.stroke()
+        }
+      } else if (e.charge > 0 && e.moving) {
         const q = project(e, 0.127)
         for (let i = 0; i < 3; i++)
           this.circle(
@@ -367,30 +551,27 @@ export class Effects {
     }
     for (const d of b.dinos) {
       if (d.down) continue
-      const h = (d.squad.site < 0 ? 2.13 : 1.65) + (d.squad.type === 3 ? 1.19 : 0)
+      const h = (d.squad.site < 0 ? 1.88 : 1.41) + view.dinoLift(d)
       const mark = this.marker(d)
       const show = intro && d === b.dinos[1]
       if (show) mark.y -= this.badgeSize * 0.38
-      if (!b.done && distinct(mark, shields))
+      const covered = red.some((p) => Math.hypot(mark.x - p.x, mark.y - p.y) < this.badgeSize * 0.96)
+      if (!b.done && !covered && distinct(mark, shields, d.squad.site < 0 ? 1 : 2.85))
         this.badge(
           'ally',
           mark,
-          show ? Math.min(27, Math.max(17, sc * 0.643)) : this.badgeSize,
+          show ? Math.min(27, Math.max(17, sc * 0.643)) : this.badgeSize * (d.squad.site < 0 ? 1 : 0.75),
           show ? 'Your team' : '',
           view.portrait ? 0 : sc * 0.87,
         )
-      if (d.hp < d.max * 0.59 || (d.squad === s && d.hp < d.max))
-        this.bar(d, h - 0.32, 0.91, d.hp / d.max, '#31eeff')
-      if (d.squad === b.boost) {
-        const q = { x: mark.x + this.badgeSize, y: mark.y }
-        this.star(q.x, q.y, sc * 0.197, gold, t * 2)
-        if (d.squad.type === 0) {
-          ctx.globalAlpha = 0.19 + 0.055 * Math.sin(t * 6)
-          this.circle(project(d, 0.79), sc * 1.06, blue)
-          ctx.globalAlpha = 1
-        }
-      }
-      if (d.stun) {
+      if (d.squad === s && d.hp < d.max) this.bar(d, h - 0.32, 0.91, d.hp / d.max, '#31eeff')
+      if (d.bubble) {
+        this.bubble(
+          project(view.actorPoint(d), view.dinoLift(d) + 0.62),
+          sc * (0.88 + 0.045 * Math.sin(t * 14 + d.id)),
+          t,
+        )
+      } else if (d.stun) {
         const q = project(d, h)
         for (let i = 0; i < 3; i++)
           this.star(
@@ -399,22 +580,6 @@ export class Effects {
             sc * 0.124,
             gold,
           )
-      }
-    }
-    for (const shot of b.bops) {
-      const f = 1 - shot.time / shot.life
-      const r = Math.max(8, sc * 0.304)
-      for (let i = 11; i >= 0; i--) {
-        const u = Math.max(0, f - i * 0.028)
-        const q = project(
-          lerp(shot.origin, shot.to, u),
-          1.92 - (shot.to.kind === 'glider' ? 0 : 1.25) * u + Math.sin(Math.PI * u) * 2.75,
-        )
-        this.circle(q, r * (1 - i / 12), i ? (i > 6 ? '#fff5bc' : i > 2 ? '#3cf7ff' : '#079fff') : '#103b82')
-        if (!i) {
-          this.circle(q, r * 0.86, '#24dfff')
-          this.circle({ x: q.x - 0.23 * r, y: q.y - 0.27 * r }, r * 0.39, '#fff')
-        }
       }
     }
     for (const shot of b.shots) {
@@ -429,12 +594,22 @@ export class Effects {
         if (!i) this.circle(q, sc * 0.139, '#caff41')
       }
     }
+    if (!b.done) {
+      const planning = b.state !== 'ready' && !Object.keys(choice).length
+      for (const nest of b.squads) {
+        if (nest.site < 0) continue
+        if (this.hasClock(nest, s)) this.clock(nest)
+        if (planning && nest.rank < b.maxRank && b.berries >= rankPrice(nest)) this.upgradeArrow(nest)
+      }
+    }
     this.particles = this.particles.filter((f) => t - f.start < f.life)
     for (const e of this.particles) this.burst(e, t, sc)
+    for (const d of b.drops) this.drawLoot(d)
     // Draw the ambush warning last so badges and attacks cannot cover it.
     if (b.state === 'fight') {
-      const digger = b.current.spawns.find((spawn) => spawn.kind === 'digger')
-      if (digger && digger.t > b.clock && digger.t - b.clock < 3.6) {
+      // Signal the first emergence of each pack, including a change of lane.
+      for (const digger of b.current.spawns) {
+        if (!digger.tunnel || digger.t <= b.clock || digger.t - b.clock >= 3.6) continue
         const path = b.level.paths[digger.lane],
           hole = path.at(path.length - BURROW_DISTANCE)
         this.ring(hole, 1.02 + Math.sin(t * 10) * 0.16, '#ed1639', t, 0.29, true)
@@ -450,26 +625,82 @@ export class Effects {
       ctx = this.ctx
     const size = Math.max(15, sc * 0.51)
     ctx.globalAlpha = Math.min(1, (1 - f) * 3)
-    if (e.type === 'save') {
-      this.label({ x: q.x, y: q.y - sc * (2.31 + Math.sqrt(f)) }, 'Clutch save!', gold, size + 5)
+    if (e.type === 'pals') {
+      // One shared sparkle, above the noses as the pair bounce together.
+      const spot = this.view.project(e.spot, 1.66 + e.value + 0.8 * f)
+      const r = sc * 0.32 * Math.sin(Math.PI * f)
+      this.star(spot.x, spot.y, r * 1.35, ink, 0.46)
+      this.star(spot.x, spot.y, r, gold, 0.46)
     }
-    if (e.type === 'silence') {
-      this.label({ x: q.x, y: q.y - sc * (1.95 + Math.sqrt(f)) }, 'Roar stopped!', gold, size + 2)
-    }
-    if (e.type === 'bop' || e.type === 'rescue') {
-      const rad = this.view.game.perks.has('splash') ? 2.5 : 1.55
-      this.ring(e.spot, rad * Math.sqrt(f), blue, t, 0.39 * (1 - f))
-      if (e.type === 'bop' && e.value === 1 && this.view.game.bopHits <= 2) {
-        this.label({ x: q.x, y: q.y - sc * (1.8 + Math.sqrt(f)) }, 'Bop!', blue, size + 5)
-      }
-      if (e.value > 1 || e.type === 'rescue') {
-        this.label(
-          { x: q.x, y: q.y - sc * (1.45 + Math.sqrt(f) * 1.16) },
-          e.value > 1 ? 'Bop ×' + e.value + '!' : 'Saved!',
-          blue,
-          (size + 4) * (1 + Math.sin(Math.PI * f) * 0.15),
+    if (
+      e.type === 'sneeze' ||
+      e.type === 'slam' ||
+      e.type === 'impact' ||
+      e.type === 'bubbles' ||
+      e.type === 'popBubble'
+    ) {
+      const wind = e.type === 'sneeze',
+        pop = e.type === 'popBubble',
+        water = e.type === 'bubbles' || pop
+      const color = wind ? '#9afa69' : water ? '#78f6ff' : '#ff922d'
+      const radius = pop ? 0.86 : e.value
+      const count = pop ? 7 : water ? 9 : 13
+      this.ring(e.spot, radius * Math.sqrt(f), color, t, 0.22 * (1 - f), false, pop ? 1.27 : 0.11)
+      for (let j = 0; j < count; j++) {
+        const a = (j * tau) / count + e.start
+        const r = radius * (0.2 + 0.8 * Math.sqrt(f)) * (j % 3 ? 1 : 0.68)
+        const spot = this.view.project(
+          { x: e.spot.x + r * Math.sin(a), z: e.spot.z + r * Math.cos(a) },
+          (pop ? 1.14 : 0.35) + Math.sin(f * Math.PI) * (j % 2 ? 1.11 : 0.57),
         )
+        const size = sc * (0.24 - 0.16 * f)
+        if (water && !pop) this.bubble(spot, size, t)
+        else if (wind && j % 3) {
+          ctx.save()
+          ctx.translate(spot.x, spot.y)
+          ctx.rotate(8 * f + j * 2)
+          this.circle({ x: 0, y: 0 }, size * 1.38, j % 2 ? '#73d82f' : '#e0ff83', size * 0.55)
+          ctx.restore()
+        } else this.circle(spot, size * (pop ? 0.6 : 1), j % 2 ? color : cream)
       }
+      if (wind || e.type === 'slam') {
+        const spot = this.view.project(e.spot, 5.41 + 0.83 * Math.sqrt(f))
+        this.label(spot, wind ? 'ACHOO!' : 'WHUMP!', wind ? '#dcff61' : '#ffdb68', size * 1.23)
+      }
+    }
+    if (e.type === 'bonk' || e.type === 'save') {
+      const bonk = e.type === 'bonk'
+      const top = { x: q.x, y: q.y - sc * (1.65 + 1.1 * Math.sqrt(f)) }
+      this.label(
+        top,
+        bonk ? 'BONK!' : 'Close save!',
+        bonk ? gold : '#8effff',
+        size * (1.18 + 0.21 * Math.sin(Math.PI * f)),
+      )
+    }
+    if (e.type === 'hatch' && e.value > 0 && this.view.game.wave === 0) {
+      const spot = this.view.project(e.spot, 1.91)
+      this.label(
+        { x: spot.x + sc * 0.56, y: spot.y - sc * (0.39 + 0.95 * Math.sqrt(f)) },
+        '+' + e.value,
+        '#81faff',
+        size * 1.08,
+      )
+    }
+    if (e.type === 'rescue') {
+      this.ring(e.spot, 1.6 * Math.sqrt(f), blue, t, 0.39 * (1 - f))
+      this.label({ x: q.x, y: q.y - sc * (1.45 + Math.sqrt(f)) }, 'Saved!', blue, size + 4)
+    }
+    if (e.type === 'coin' && this.purse && f < 0.62) {
+      const k = Math.min(1, f / 0.62),
+        u = k * k
+      this.fruit(
+        {
+          x: q.x + (this.purse.x - q.x) * u,
+          y: q.y + (this.purse.y - q.y) * u - Math.sin(k * Math.PI) * sc * 2.8,
+        },
+        Math.max(12, sc * 0.4) * (1 - u * 0.55),
+      )
     }
     if (e.type === 'pet') {
       const baby = this.view.project(e.spot, 2.36 + f)
@@ -490,35 +721,34 @@ export class Effects {
         ctx.restore()
       }
     }
-    if (e.type === 'heart' || e.type === 'coin') {
+    if (e.type === 'stolen') {
+      for (let j = 0; j < 9; j++) {
+        const a = (j * tau) / 9
+        this.circle(
+          {
+            x: q.x + Math.cos(a) * sc * (0.56 + f),
+            y: q.y + Math.sin(a) * sc * 0.66 - sc * Math.sin(Math.PI * f),
+          },
+          (0.114 - 0.06 * f) * sc,
+          j % 3 ? cream : '#11dbc8',
+        )
+      }
+      q.y -= sc * (2.29 + 0.93 * Math.sqrt(f))
+      this.badge('foe', q, size * 1.24, '−' + e.value + (e.value === 1 ? ' egg' : ' eggs'))
+    }
+    if (e.type === 'coin') {
       q.y -= sc * (0.76 + 1.52 * Math.sqrt(f))
-      this.label(
-        q,
-        e.type === 'coin' ? '+' + e.value : '−' + e.value,
-        e.type === 'coin' ? gold : '#ff6871',
-        size + 5 * Math.sin(Math.PI * f),
-      )
+      this.label(q, '+' + e.value, gold, size + 5 * Math.sin(Math.PI * f))
     }
     if (
-      [
-        'coin',
-        'dust',
-        'hatch',
-        'pop',
-        'meteor',
-        'knock',
-        'hit',
-        'heart',
-        'bop',
-        'rescue',
-        'gift',
-        'dig',
-      ].includes(e.type)
+      ['coin', 'dust', 'hatch', 'pop', 'knock', 'hit', 'bonk', 'save', 'rescue', 'gift', 'dig'].includes(
+        e.type,
+      )
     ) {
       const hit = e.type === 'hit'
-      if (hit) ctx.globalAlpha *= 0.77
-      const r = hit ? 0.682 : e.type === 'meteor' ? 3.6 : 1.24
-      for (let i = 0; i < (hit ? 4 : 12); i++) {
+      if (hit) ctx.globalAlpha *= 0.63
+      const r = hit ? 0.51 : 1.24
+      for (let i = 0; i < (hit ? 2 : e.type === 'hatch' ? 5 : 12); i++) {
         const a = e.start * 8 + i * 2.4
         const x = q.x + Math.cos(a) * sc * r * Math.sqrt(f),
           y = q.y + sc * (0.18 + Math.sin(a) * r * f * 0.63 - Math.sin(f * Math.PI) * (i % 2 ? 0.69 : 0.22))
@@ -554,12 +784,12 @@ export class Effects {
         ctx.restore()
       }
     }
-    if (['roar', 'meteor', 'knock', 'rally', 'flag', 'pop', 'surge'].includes(e.type)) {
+    if (['knock', 'rally', 'flag', 'pop'].includes(e.type)) {
       const rad = e.type === 'knock' ? (e.value ? 4.35 : 2) : e.type === 'flag' || e.type === 'pop' ? 1 : 3.3
       this.ring(
         e.spot,
         rad * Math.sqrt(f),
-        e.type === 'rally' || e.type === 'flag' ? blue : e.type === 'roar' ? '#ff5168' : gold,
+        e.type === 'rally' || e.type === 'flag' ? blue : gold,
         0,
         0.4 * (1 - f),
       )

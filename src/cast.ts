@@ -15,7 +15,7 @@ export class Cast {
   private tinted = new T.Color()
   constructor(private scene: T.Scene) {
     const pool = shade(group(), 0, 0, 1, 1)
-    this.shadows = new T.InstancedMesh(pool.geometry, pool.material, 72)
+    this.shadows = new T.InstancedMesh(pool.geometry, pool.material, 160)
     this.shadows.frustumCulled = false
     this.shadows.count = 0
     scene.add(this.shadows)
@@ -32,8 +32,8 @@ export class Cast {
         pieces: T.InstancedMesh[] = []
       rig.root.traverse((part) => {
         if (!(part instanceof T.Mesh)) return
-        // Maximum of 3 per site plus guards, or one whole wave from a cave.
-        const piece = new T.InstancedMesh(part.geometry, part.material, 40)
+        // Seven fully upgraded Raptor nests, an extra slot each and two guards.
+        const piece = new T.InstancedMesh(part.geometry, part.material, 112)
         piece.instanceMatrix.setUsage(T.DynamicDrawUsage)
         piece.count = 0
         piece.frustumCulled = false

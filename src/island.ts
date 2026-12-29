@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { bake, ball, box, cyl, geo, group, hoop, mesh, rod, stone, tau, vec, type Part } from './shapes'
 import { dist, nearest, p, seed, type Level, type XY } from './levels'
-import { basket, speckled } from './toys'
+import { basket } from './toys'
 import { coral, crystal, fungus, lagoon, volcano } from './landmarks'
 
 const shore: XY[] = [
@@ -413,12 +413,8 @@ function hatchery(g: Part, x: number, z: number) {
     const a = (i * tau) / 15
     frond(nest, greens[1 + (i % 5)], 0, 0.12, 0, a, 2.075, 0.11, 0.29, 0.44)
   }
-  basket(nest, 1.69)
-  pennant(nest, 1.49, 0.04, -0.53, 0x2496fd, 1, true)
-  speckled(nest, -0.787, 1.21, -0.24, 0.664, 0x13bf99, 0.38)
-  speckled(nest, 0.74, 1.32, -0.31, 0.726, 0x2fc3b3, -0.28)
-  speckled(nest, 0.36, 0.883, 0.848, 0.476, 0x22bcaa, -0.34)
-  speckled(nest, -0.765, 0.797, 0.785, 0.39, 0x38c393, 0.17)
+  basket(nest, 1.82)
+  pennant(nest, 1.38, 0.04, -1.09, 0x2496fd, 1, true)
 }
 export function island(world: Part, level: Level) {
   const lava = level.biome === 'lava',
@@ -432,12 +428,14 @@ export function island(world: Part, level: Level) {
   coast(land)
   for (let j = 0; j < 2; j++) {
     const q = level.paths[j].at(0)
-    cave(g, q.x, q.z, j ? 0.36 : 0.72)
+    const out = level.paths[j].at(1.94)
+    const facing = Math.atan2(out.x - q.x, out.z - q.z)
+    cave(g, q.x, q.z, !lava && !bay ? (j ? 0.36 : 0.72) : facing * 0.78)
     shade(q.x, q.z, 3.18, 1)
   }
-  const home = level.paths[0].pts.at(-1)!
-  hatchery(g, home.x + 1.3, home.z)
-  shade(home.x + 1.3, home.z, 2.84, 0.88)
+  const home = level.home
+  hatchery(g, home.x, home.z)
+  shade(home.x, home.z, 2.84, 0.88)
   for (const path of level.paths)
     for (let j = 0; j < 39; j++) {
       const q = path.at(rng() * (path.length - 1.4) + 1.4, (rng() > 0.5 ? -1 : 1) * (0.896 + rng() * 0.39))
@@ -543,6 +541,14 @@ export function island(world: Part, level: Level) {
     [8.97, 6.65, 0.668],
   ]
   for (const [x, z, r] of trees) {
+    if (dist(home, p(x, z)) < 3.62) continue
+    if (
+      (lava || bay) &&
+      (!free(x, z) ||
+        nearest(level, { x, z }).distance < 1.45 + r ||
+        level.sites.some((o) => dist(o, { x, z }) < 1.53 + r))
+    )
+      continue
     if (lava) fungus(g, x, z, r)
     else palm(g, rng, x, z, bay && x < -10 ? r * 0.747 : r)
     shade(x, z, r * 2)
@@ -553,8 +559,8 @@ export function island(world: Part, level: Level) {
       (!bay || !level.zones.some((o) => dist(o, q) < 2.464)) &&
       nearest(level, q).distance > 1.56 &&
       !level.sites.some((o) => dist(o, q) < 1.39) &&
-      dist(q, p(home.x + 1.3, home.z)) > 2.33 &&
-      dist(q, p(X, Z)) > 1.96
+      dist(q, home) > 2.54 &&
+      (bay ? dist(q, p(0, -6.76)) > 2.74 : dist(q, p(X, Z)) > 1.96)
     )
   }
   for (let i = 0; i < 270; i++) {
@@ -607,6 +613,7 @@ export function island(world: Part, level: Level) {
       [-10.71, 3.18, -0.89],
       [7.63, -3.17, 0.494],
     ]) {
+      if (lava && !free(x, z)) continue
       const f = group(g, x, 0, z)
       f.rotation.y = yaw
       for (let i = -2; i <= 2; i++) {

@@ -1,13 +1,16 @@
 import './style.css'
-import { Battle, MAX_LIFE, rankPrice, gifts, type Gift, type Dino, type Enemy } from './battle'
+import { Battle, BOSS_WARNING, CHARGE, EGGS, rankPrice, gifts, type Dino, type Enemy } from './battle'
 import { View } from './view'
 import { AudioKit } from './audio'
-import { levels, nearest, roster, skills, type Point } from './levels'
+import { levels, nearest, roster, counters, raiders, isBoss, type Point } from './levels'
 import { Effects, type Choice } from './fx'
 import { icon } from './art'
-import { read, write, total, finish } from './progress'
+import { read, write, total, finish, catalog } from './progress'
 import {
-  art,
+  portrait,
+  tray,
+  production,
+  lineupPanel,
   el,
   hud,
   overlay,
@@ -18,6 +21,7 @@ import {
   confirmReset,
   resultPanel,
   coach,
+  waveResult,
   giftPanel,
   note,
 } from './hud'
@@ -27,6 +31,7 @@ const save = read(),
   audio = new AudioKit()
 audio.muted = save.silent
 let b: Battle, view: View, fx: Effects
+let pending: number | undefined
 let warned = false
 let speed = 1,
   clock = 0,
@@ -36,6 +41,7 @@ let choice: Choice = {},
   panel = '',
   dismiss = 0,
   selection = '',
+  front = '',
   nextLevel = 0
 let result: ReturnType<typeof finish> | undefined,
   showResult = 0
@@ -47,7 +53,8 @@ const setText = (id: string, text: string) => {
 function setup(idx: number) {
   dismiss = 0
   warned = false
-  b = new Battle(idx, total(save))
+  pending = undefined
+  b = new Battle(idx, total(save), save.opening, catalog(save), save.records[idx].wins)
   if (view) {
     view.reset(b)
     fx.particles = []
@@ -61,7 +68,7 @@ function setup(idx: number) {
   write(save)
   speed = 1
   acc = clock = 0
-  selection = panel = ''
+  front = selection = panel = ''
   choice = {}
   result = undefined
   hud(b)
@@ -71,7 +78,7 @@ function setup(idx: number) {
   bind()
   setChoice({})
   refresh()
-  if (verifying) Object.assign(window, { game: b, view })
+  if (verifying) Object.assign(window, { game: b, view, fx })
 }
 function toast(title: string, tip = '', duration = 2.4) {
   note(title, tip)
@@ -94,98 +101,99 @@ function setChoice(c: Choice) {
   const close = '<button id="cancel" aria-label="Cancel">' + icon('x') + '</button>'
   if (type !== undefined) {
     const item = roster[type]
-    el('hint').innerHTML = '<div><strong>Tap a + to build</strong><p>' + item.tip + '</p></div>' + close
+    el('hint').innerHTML =
+      '<div><strong>Tap a + · ' + production(b, type) + '</strong><p>' + item.tip + '</p></div>' + close
   }
   if (site !== undefined) el('hint').innerHTML = '<strong>Choose a defender below</strong>' + close
   if (power)
     el('hint').innerHTML =
-      '<div><strong>' +
-      (power === 'rally' ? 'Tap a raider or trail to rally' : 'Tap the trail to strike') +
-      '</strong><p>' +
-      (power === 'rally'
-        ? 'Everyone attacks faster for 6 seconds.'
-        : 'Knocks back and stuns a whole group.') +
-      '</p></div>' +
+      '<div><strong>Tap a raider or trail to rally</strong><p>All herds converge and attack faster for 6 seconds.</p></div>' +
       close
   for (const button of document.querySelectorAll<HTMLElement>('[data-build]')) {
     const selected = type === Number(button.dataset.build)
     button.classList.toggle('selected', selected)
     button.setAttribute('aria-pressed', String(selected))
   }
-  for (const k of ['meteor', 'rally']) el(k).classList.toggle('selected', power === k)
+  el('rally').classList.toggle('selected', !!power)
   world.style.cursor = power || type !== undefined || squad ? 'crosshair' : 'default'
 }
 function refreshOrders() {
   const s = choice.squad
   if (!s) return
   if (el('upgrade')) el('upgrade').classList.toggle('poor', rankPrice(s) > b.berries)
-  const btn = el('skill') as HTMLButtonElement | null
-  if (btn) {
-    btn.disabled = b.skillCooldown > 0
-    btn.querySelector('span')!.textContent = b.skillCooldown
-      ? Math.ceil(b.skillCooldown) + 's'
-      : skills[s.type].name
+  if (s.site >= 0 && roster[s.type].interval) {
+    const n = b.count(s)
+    const full = s.type !== 8 && n >= roster[s.type].cap
+    setText('hatching', full ? n + '/' + roster[s.type].cap : Math.ceil(s.timer) + 's')
   }
 }
 function refresh() {
   if (clock > dismiss) el('announce').hidden = true
-  const boss = b.wave === 7 ? b.enemies.find((e) => e.kind === 'boss' && e.hp > 0) : undefined
-  const id = [
+  const boss = b.boss
+  const lead = b.leader
+  const position = [
+    lead?.id,
+    Math.round((lead?.left ?? 0) * 6),
+    lead?.trapped,
+    !!lead?.stun,
     boss?.hp,
-    Math.floor((boss?.roar ?? 0) * 10),
+    boss && boss.skill <= BOSS_WARNING,
+    b.surprise?.announcing,
+  ].join('/')
+  const id = [
     b.berries,
-    b.life,
+    b.eggs,
     b.wave,
     b.state,
     Math.ceil(b.wait),
     Math.ceil(b.rally),
-    Math.ceil(b.meteor),
-    Math.ceil(b.skillCooldown),
-    Math.floor(b.ammo * 12),
+    b.size,
     b.charge,
-    b.chargeGoal,
-    b.bopHits,
+    b.hatched,
+    b.drops.length,
+    b.collected,
+    b.deck.length,
+    Math.ceil(choice.squad?.timer ?? 0),
     b.stampedes,
     b.shields,
     b.wave === 0 ? Math.floor(b.clock) : 0,
   ].join('/')
+  if (selection !== id || front !== position) {
+    coach(b, !Object.keys(choice).length)
+    front = position
+  }
   if (selection === id) return
   selection = id
-  coach(b, !Object.keys(choice).length)
   const herd = el('stampede')
   herd.hidden = b.state !== 'fight'
   if (!herd.hidden) {
-    const charged = b.charge === b.chargeGoal
+    const charged = b.charge === CHARGE
     herd.classList.toggle('full', charged)
-    herd.querySelector('i')!.style.width = (100 * b.charge) / b.chargeGoal + '%'
-    herd.querySelector('b')!.textContent = charged ? 'GO!' : b.charge + '/' + b.chargeGoal
+    herd.querySelector('i')!.style.width = (b.charge / CHARGE) * 100 + '%'
+    herd.querySelector('b')!.textContent = charged ? 'GO!' : Math.floor((b.charge / CHARGE) * 100) + '%'
+    setText('herd', b.size + ' dinos')
     herd.setAttribute(
       'aria-label',
-      'Stampede ' +
-        (charged ? 'ready' : b.charge + ' of ' + b.chargeGoal) +
-        ' · ' +
-        Math.floor(b.ammo) +
-        ' bops',
+      'Stampede ' + (charged ? 'ready' : b.charge + ' of ' + CHARGE) + ' · ' + b.size + ' dinos',
     )
-    herd.querySelectorAll<SVGElement>('.bop').forEach((el, i) => {
-      el.style.opacity = String(Math.min(1, Math.max(0.2, b.ammo - i)))
-      el.classList.toggle('empty', i >= Math.floor(b.ammo))
-    })
   }
   el('shields').hidden = !b.shields
   if (b.shields) setText('shields', '+' + b.shields)
   setText('money', String(b.berries))
-  setText('lives', b.life + '/' + MAX_LIFE)
+  setText('lives', b.eggs + '/' + EGGS)
   setText('wave', 'Wave ' + (b.wave + 1) + '/' + b.level.waves.length)
-  el('lives').classList.toggle('danger', b.life <= 6)
+  el('lives').classList.toggle('danger', b.eggs <= 3)
   const ready = b.state === 'ready',
     rest = b.state === 'break'
-  el('powers').hidden = ready || b.done
+  el('powers').hidden = b.done
+  el('powers').classList.toggle('planning', ready)
+  el('rally').hidden = ready
   el('start').hidden = !ready && !rest
   el('map').hidden = !ready
   el('start').parentElement!.classList.toggle('skip', rest)
   if (rest) el('start').querySelector('span')!.textContent = 'Next wave · ' + Math.ceil(b.wait)
-  for (const name of ['rally', 'meteor'] as const) {
+  {
+    const name = 'rally'
     const o = el(name) as HTMLButtonElement
     o.disabled = b[name] > 0 || rest
     o.querySelector('b')!.textContent = b[name] > 0 ? String(Math.ceil(b[name])) : ''
@@ -193,8 +201,6 @@ function refresh() {
   for (const button of document.querySelectorAll<HTMLElement>('[data-build]')) {
     button.classList.toggle('poor', roster[Number(button.dataset.build)].price > b.berries)
   }
-  if (choice.squad && skills[choice.squad.type] && !!el('skill') !== (b.state === 'fight'))
-    orders(b, choice.squad)
   refreshOrders()
 }
 function buy(i: number, site: number) {
@@ -206,14 +212,14 @@ function buy(i: number, site: number) {
   setChoice({})
   refresh()
   if (b.state === 'fight' && b.squads.length === 3 && i < 4)
-    toast('Nest ready!', 'Tap a blue shield to give orders.', 2.6)
+    toast('Nest ready!', 'It hatches new dinos until full.', 2.6)
 }
 function shortage(cost: number) {
   audio.play('error')
-  toast('Need ' + (cost - b.berries) + ' more berries', 'Defeat raiders to earn more.', 1.7)
+  toast('Need ' + (cost - b.berries) + ' more berries', 'Sweep up berries from fallen raiders.', 1.7)
 }
 function card(i: number) {
-  if (b.done || panel) return
+  if (b.done || panel || !b.deck.includes(i)) return
   if (b.berries < roster[i].price) {
     shortage(roster[i].price)
     return
@@ -225,7 +231,7 @@ function card(i: number) {
   audio.play('select')
   setChoice(choice.type === i ? {} : { type: i })
 }
-function power(which: 'meteor' | 'rally') {
+function power(which: 'rally') {
   if (b.state !== 'fight' || b[which] > 0) return
   audio.play('select')
   setChoice(which === choice.power ? {} : { power: which })
@@ -239,7 +245,11 @@ function padAt(x: number, y: number) {
     best = Math.max(23, view.scale * 1.06)
   b.level.sites.forEach((q, i) => {
     const s = b.squads.find((s) => s.site === i)
-    const d = screenDist(q, !s ? 0.33 : s.type === 4 ? 1 : 0.49, x, y)
+    let d = screenDist(q, !s ? 0.33 : s.type === 4 || s.type === 8 ? 1 : 0.49, x, y)
+    if (s && fx.hasClock(s, choice.squad)) {
+      const point = fx.nestPoint(s)
+      d = Math.min(d, Math.hypot(point.x - x, point.y - y) * 1.46)
+    }
     if (d < best) {
       site = i
       best = d
@@ -255,11 +265,9 @@ function actorAt(x: number, y: number) {
     const enemy = 'kind' in a
     const mark = fx.marker(a)
     const dm = Math.hypot(mark.x - x, mark.y - y)
-    const air = enemy ? a.kind === 'glider' : a.squad.type === 3
-    const height = air ? 1.97 : enemy && a.kind === 'boss' ? 1.25 : 0.72
-    const jump = enemy && a.jump ? Math.sin((Math.PI * a.jump) / 0.48) * 1.54 : 0
-    const center = screenDist(a, height + jump, x, y)
-    const radius = Math.max(19, view.scale * (enemy && a.kind === 'boss' ? 1.25 : 0.76))
+    const height = enemy ? view.raiderLift(a) + (isBoss(a.kind) ? 1.25 : 0.72) : view.dinoLift(a) + 0.72
+    const center = screenDist(view.actorPoint(a), height, x, y)
+    const radius = Math.max(19, view.scale * (enemy && isBoss(a.kind) ? 1.25 : 0.76))
     const distance = Math.min(dm / Math.max(15, fx.badgeSize * 0.83), center / radius)
     if (distance > 1 || distance >= best) continue
     best = distance
@@ -273,48 +281,29 @@ function actorAt(x: number, y: number) {
   }
   return { target, ally, distance: best }
 }
-function bop(target: Enemy) {
-  if (b.bop(target)) {
-    refresh()
-    return
-  }
-  const o = el('stampede')
-  if (!b.run)
-    o.animate([{ translate: '-4px 0' }, { translate: '4px 0' }, { translate: '0 0' }], { duration: 160 })
-  if (clock > dismiss) {
-    toast(
-      'Bops refilling!',
-      b.charge >= b.chargeGoal ? 'Stampede is ready!' : 'Watch the blue bubbles.',
-      1.05 * speed,
-    )
-    audio.play('error')
-  }
-}
 function tap(x: number, y: number) {
   if (panel || b.done) return
   const o = view.point(x, y),
     site = padAt(x, y),
     near = nearest(b.level, o)
   const squad = b.squads.find((s) => s.site === site && site >= 0)
-  const { target, ally, distance } = actorAt(x, y)
+  const { target, ally } = actorAt(x, y)
   const aim = target ?? near.point
   if (choice.power || (choice.squad && roster[choice.squad.type].count && (site === -1 || target))) {
     if (near.distance > 3.6 && !target) {
       setChoice({})
       return
     }
-    if (choice.power) b.use(choice.power, aim, target)
+    if (choice.power) b.rallyAt(aim, target)
     else b.move(choice.squad!, aim, target)
     setChoice({})
     refresh()
     return
   }
   if (!Object.keys(choice).length) {
-    const preferActor =
-      site < 0 ||
-      (distance < 0.52 && screenDist(b.level.sites[site], squad ? 0.55 : 0.33, x, y) > view.scale * 0.44)
+    const preferActor = site < 0
     if (preferActor && target && b.state === 'fight') {
-      bop(target)
+      toast(raiders[target.kind].name, counters[target.kind], 2.1 * speed)
       return
     }
     if (preferActor && ally) {
@@ -334,7 +323,7 @@ function tap(x: number, y: number) {
       site < 0 &&
       view.lookouts.some((m) => screenDist(m.root.position, 1, x, y) < Math.max(25, view.scale * 1.2))
     ) {
-      toast('These are the raiders!', 'Start the wave, then tap them to fight back.')
+      toast('These are the raiders!', 'Your herd will fight them on both trails.')
       return
     }
   }
@@ -369,7 +358,8 @@ function open(name: string) {
   }
   if (name === 'pause') pause(b, save)
   if (name === 'guide') guide(b)
-  if (name === 'gift') giftPanel(b)
+  if (name === 'lineup') lineupPanel(b, save, pending)
+  if (name === 'gift') giftPanel(b, save)
   if (name === 'map') mapPanel(save, b.map)
   if (name === 'confirm') confirmReset(levels[nextLevel].name)
   if (name === 'result' && result) resultPanel(b, result)
@@ -397,18 +387,17 @@ function handle(id: string) {
   if (id === 'pause' && !b.done) open('pause')
   if (id === 'levels' || id === 'map') open('map')
   if (id === 'guide' || id === 'help') open('guide')
-  if (id === 'boss') {
-    const king = b.enemies.find((e) => e.kind === 'boss' && e.hp > 0)
-    if (king) bop(king)
-    return
+  if (id === 'lineup') {
+    pending = undefined
+    setChoice({})
+    open('lineup')
   }
   if (id === 'stampede') {
     if (b.stampede()) {
       setChoice({})
       refresh()
       toast('Stampede!', 'Both trails, here we come!', 1.36)
-    } else if (b.charge < b.chargeGoal)
-      toast('Charge the herd!', 'Tap or swipe raiders to fill the bar.', 1.9 * speed)
+    } else if (b.charge < CHARGE) toast('Charge the herd!', 'Collect berries to fill the bar.', 1.9 * speed)
     else toast('Wait for the raiders!', '', 1.2)
     return
   }
@@ -429,15 +418,6 @@ function handle(id: string) {
     el(id).classList.toggle('fast', speed === 2)
   }
   if (id === 'cancel') setChoice({})
-  if (id === 'skill' && choice.squad) {
-    const skill = skills[choice.squad.type]
-    if (b.skill(choice.squad)) {
-      setChoice({})
-      toast(skill.name + '!', skill.tip, 1.55)
-      refresh()
-    } else toast('No raiders nearby', 'Move closer to use ' + skill.name + '.', 1.44)
-    return
-  }
   if (id === 'upgrade' && choice.squad) {
     if (b.upgrade(choice.squad)) {
       setChoice(choice)
@@ -449,7 +429,7 @@ function handle(id: string) {
     setChoice({})
     refresh()
   }
-  if (id === 'rally' || id === 'meteor') power(id)
+  if (id === 'rally') power(id)
   else audio.play('tap')
 }
 let drag: { x: number; y: number; pointer: number; type: number; active: boolean } | undefined
@@ -463,11 +443,43 @@ function bind() {
     }
     const btn = target.closest('button')
     if (!btn || btn.disabled || performance.now() - dropped < 160) return
-    if (btn.dataset.gift) {
-      const key = btn.dataset.gift as Gift
-      if (panel === 'gift' && b.choose(key)) {
+    if (btn.dataset.egg) {
+      toast('Card pick after wave ' + btn.dataset.egg + '!', 'Choose a new option for this run.')
+    } else if (btn.dataset.pick) {
+      const i = Number(btn.dataset.pick),
+        slot = b.deck.indexOf(i)
+      if (slot < 0) pending = pending === i ? undefined : i
+      else if (pending !== undefined && b.state === 'ready') {
+        b.deck[slot] = pending
+        pending = undefined
+        save.opening = b.deck.slice()
+        write(save)
+        tray(b)
+        selection = ''
+        refresh()
+      }
+      lineupPanel(b, save, pending)
+      audio.play('select')
+    } else if (btn.dataset.unlock) {
+      const type = Number(btn.dataset.unlock)
+      const bonus = b.bonusFor(type)
+      if (panel === 'gift' && b.discover(type)) {
+        const fresh = !catalog(save).includes(type)
+        if (fresh) save.found.push(type)
+        const saved = write(save)
+        tray(b)
         open('')
-        toast(gifts[key].name + '!', gifts[key].tip, 3.1 * speed)
+        toast(
+          roster[type].name + (fresh ? ' unlocked!' : ' joined!'),
+          bonus
+            ? gifts[bonus].name + ' · ' + gifts[bonus].tip
+            : fresh
+              ? saved
+                ? 'Keep it for your next lineup!'
+                : 'Available this session.'
+              : 'Build it on any open stump.',
+          2.28 * speed,
+        )
         refresh()
       }
     } else if (btn.dataset.build) card(Number(btn.dataset.build))
@@ -481,7 +493,7 @@ function bind() {
   }
   el('shop').onpointerdown = (e) => {
     const btn = (e.target as HTMLElement).closest('button')
-    if (!btn || panel || b.done) return
+    if (!btn?.dataset.build || panel || b.done) return
     const type = Number(btn.dataset.build)
     if (roster[type].price > b.berries) return
     drag = { x: e.clientX, y: e.clientY, pointer: e.pointerId, type, active: false }
@@ -497,7 +509,7 @@ window.addEventListener('pointermove', (e) => {
     if (!drag.active && Math.hypot(x - drag.x, y - drag.y) > 8) {
       drag.active = true
       setChoice({ type: drag.type })
-      el('drag').innerHTML = art(drag.type)
+      el('drag').innerHTML = portrait(drag.type)
       el('drag').hidden = false
     }
     if (drag.active) el('drag').style.transform = 'translate(' + x + 'px,' + y + 'px)'
@@ -525,42 +537,49 @@ window.addEventListener('pointercancel', () => {
   drag = undefined
   el('drag').hidden = true
 })
-// A swipe can start in empty space. Sample the segment between events so
-// even a quick flick on a low frame rate phone can hit several raiders.
-let swipe: { id: number; x: number; y: number; seen: Set<number>; active: boolean } | undefined
+// Treat an entire pointer stroke as one collection gesture. Testing the
+// segment catches fruit even when a phone skips several move events.
+function harvest(x: number, y: number, x0 = x, y0 = y) {
+  if (b.done || panel || choice.power || choice.type !== undefined || choice.site !== undefined || drag)
+    return false
+  const dx = x - x0,
+    dy = y - y0,
+    len = Math.max(1, dx * dx + dy * dy)
+  const radius = Math.max(27, view.scale * 0.82)
+  let picked = false
+  for (const d of b.drops.slice()) {
+    const q = fx.lootPoint(d)
+    const k = Math.max(0, Math.min(1, ((q.x - x0) * dx + (q.y - y0) * dy) / len))
+    if (Math.hypot(x0 + k * dx - q.x, y0 + k * dy - q.y) > radius) continue
+    if (b.collect(d)) picked = true
+  }
+  if (picked) refresh()
+  return picked
+}
+let swipe: { id: number; x: number; y: number; picked: boolean } | undefined
 world.addEventListener('pointerdown', (e) => {
   if (panel || b.done || e.button !== 0 || !e.isPrimary || drag) return
   world.setPointerCapture(e.pointerId)
-  swipe = { id: e.pointerId, x: e.clientX, y: e.clientY, seen: new Set(), active: false }
+  swipe = { id: e.pointerId, x: e.clientX, y: e.clientY, picked: harvest(e.clientX, e.clientY) }
 })
 function sweep(e: PointerEvent) {
-  if (!swipe || e.pointerId !== swipe.id || panel || b.state !== 'fight' || Object.keys(choice).length) return
-  const dx = e.clientX - swipe.x,
-    dy = e.clientY - swipe.y
-  const length = Math.hypot(dx, dy)
-  if (!swipe.active && length < 9) return
-  const steps = Math.ceil(length / 9)
-  for (let k = 0; k <= steps && b.ammo >= 1; k++) {
-    const { target } = actorAt(swipe.x + (dx * k) / steps, swipe.y + (dy * k) / steps)
-    if (!target || swipe.seen.has(target.id)) continue
-    swipe.active = true
-    swipe.seen.add(target.id)
-    bop(target)
+  if (!swipe || swipe.id !== e.pointerId) {
+    return
   }
+  if (harvest(e.clientX, e.clientY, swipe.x, swipe.y)) swipe.picked = true
   swipe.x = e.clientX
   swipe.y = e.clientY
 }
 world.addEventListener('pointermove', sweep)
 world.addEventListener('pointerup', (e) => {
-  if (e.pointerId !== swipe?.id) return
+  if (swipe?.id !== e.pointerId) return
   sweep(e)
-  if (!swipe.active) tap(e.clientX, e.clientY)
+  if (!swipe.picked) tap(e.clientX, e.clientY)
   swipe = undefined
 })
 world.addEventListener('lostpointercapture', () => {
   swipe = undefined
 })
-
 world.addEventListener('contextmenu', (e) => {
   e.preventDefault()
   setChoice({})
@@ -569,7 +588,7 @@ window.addEventListener('keydown', (e) => {
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return
   audio.unlock()
   if (panel === 'gift' && /^[1-3]$/.test(e.key)) {
-    document.querySelectorAll<HTMLButtonElement>('[data-gift]')[Number(e.key) - 1]?.click()
+    document.querySelectorAll<HTMLButtonElement>('[data-unlock]')[Number(e.key) - 1]?.click()
     return
   }
   if (e.key === 'Escape') {
@@ -584,11 +603,10 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault()
     handle(b.state === 'fight' ? 'pause' : 'start')
   }
-  if (/^[1-6]$/.test(e.key)) card(Number(e.key) - 1)
-  if (e.code === 'KeyS' && choice.squad && el('skill') && !b.skillCooldown) handle('skill')
+  if (/^[1-6]$/.test(e.key)) card(b.deck[Number(e.key) - 1])
+  if (e.code === 'KeyL') handle('lineup')
   if (e.code === 'KeyB' && b.state === 'fight') handle('stampede')
   if (e.code === 'KeyR') power('rally')
-  if (e.code === 'KeyM') power('meteor')
 })
 window.addEventListener('resize', () => {
   view.resize()
@@ -608,10 +626,10 @@ function update(dt: number) {
       const state = b.state
       b.tick(1 / 30)
       if (state === 'fight' && b.state === 'break') {
-        if (b.giftOptions.length) {
+        if (b.eggOptions.length) {
           setChoice({})
           open('gift')
-        } else toast('Wave clear!  +18 berries', 'Call the next wave early for bonus points.', 3.3)
+        } else toast(waveResult(b) + '  +15 berries', 'Next · ' + b.level.waves[b.wave + 1].name, 3.3)
         audio.play('clear')
         if (choice.power) setChoice({})
       }
@@ -624,21 +642,14 @@ function update(dt: number) {
     for (const e of b.effects) {
       audio.play(e.type, e.value)
       fx.add(e, clock)
-      if (e.type === 'save') {
-        view.petUntil = clock + 1.17
-        el('stampede')
-          .querySelector('.ammo')!
-          .animate(
-            [
-              { scale: 1.3, filter: 'brightness(1.4)' },
-              { scale: 1, filter: 'none' },
-            ],
-            { duration: 366 },
-          )
+      if (e.type === 'coin') {
+        el('money').parentElement!.animate([{ scale: 1.19 }, { scale: 1 }], { duration: 280 })
+        view.petUntil = clock + 0.68
       }
-      if (e.type === 'charged') {
+      if (e.type === 'save') view.petUntil = clock + 1
+      if (e.type === 'charged' && !b.done) {
         el('stampede').animate([{ scale: 1 }, { scale: 1.14 }, { scale: 1 }], { duration: 400 })
-        if (b.stampedes > 0) toast('Stampede ready!', '', 1.47 * speed)
+        toast('Stampede ready!', b.stampedes ? '' : 'Tap GO to charge up both trails!', 1.78 * speed)
       }
       if (e.type === 'wave') {
         const tip =
@@ -648,11 +659,12 @@ function update(dt: number) {
           dismiss = 0
         } else toast('Wave ' + (b.wave + 1) + ' · ' + b.current.name, tip, 2.72 * speed)
       }
-      if (e.type === 'heart' && !warned && !b.done) {
+      if (e.type === 'stolen' && !warned && !b.done) {
         warned = true
-        toast('They got through!', 'Each raider costs hearts. Guard the last bend!', 2.2 * speed)
+        if (b.lastThief)
+          toast(raiders[b.lastThief].name + ' got through!', counters[b.lastThief], 2.3 * speed)
       }
-      if (e.type === 'heart')
+      if (e.type === 'stolen')
         el('lives').parentElement!.animate([{ scale: 1.36 }, { scale: 1 }], { duration: 360 })
       if (e.type === 'win' || e.type === 'lose') {
         result = finish(b, save)
@@ -667,7 +679,7 @@ function update(dt: number) {
   }
 }
 function draw() {
-  view.draw(clock)
+  view.draw(clock, verifying || b.done || panel ? 1 : acc * 30)
   fx.draw(clock, choice)
 }
 function frame(ms: number) {

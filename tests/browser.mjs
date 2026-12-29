@@ -32,7 +32,10 @@ async function board(width, height, mobile, verify) {
   await page.evaluate(() => document.fonts.ready)
   return page
 }
-const shot = (p, name) => p.screenshot({ path: folder + '/' + name + '.png' })
+async function shot(p, name) {
+  await p.evaluate(() => Promise.all([...document.images].map((img) => img.decode())))
+  await p.screenshot({ path: folder + '/' + name + '.png', animations: 'disabled' })
+}
 const step = (page, s) => page.evaluate((seconds) => window.advance(seconds), s)
 const pad = (page, i) => page.evaluate((i) => window.view.project(window.game.level.sites[i], 0.4), i)
 
@@ -46,7 +49,7 @@ async function controls(mobile) {
   await shot(page, mode)
   assert.match(await text('#coach'), /Pick a dino/)
   await click('#help')
-  assert.match(await text('.teams'), /Your team/)
+  assert.match(await text('.teams'), /Your herd/)
   assert.match(await text('.teams'), /Raiders/)
   await click('#back')
   assert.ok(await page.locator('#modal').isHidden())
@@ -65,7 +68,7 @@ async function controls(mobile) {
     await page.waitForTimeout(180)
   }
   assert.equal(await text('#money'), '100')
-  assert.match(await text('#coach'), /8 waves/)
+  assert.match(await text('#coach'), /hatch more/)
   await tap(first)
   await click('#upgrade')
   assert.equal(await text('#money'), '55')
@@ -80,22 +83,13 @@ async function controls(mobile) {
   await click('#audio')
   assert.ok(await page.locator('#audio .muted').count())
   await click('#start')
-  await page.waitForTimeout(350)
-  await tap(mobile ? { x: 328, y: 447 } : { x: 257, y: 285 })
-  assert.equal(await page.locator('#stampede .empty').count(), 1)
-  assert.ok(await page.locator('#rally').isEnabled())
   await click('#speed')
   assert.equal(await text('#speed'), '2x')
   await tap(second)
-  await click('#skill')
-  await tap(first)
-  assert.ok(await page.locator('#skill').isDisabled())
+  assert.match(await text('#orders'), /Tricera nest/)
   await click('#cancel')
-  await click('#meteor')
-  await tap(mobile ? { x: 285, y: 317 } : { x: 564, y: 250 })
   await click('#rally')
   await tap(mobile ? { x: 167, y: 359 } : { x: 589, y: 376 })
-  assert.ok(await page.locator('#meteor').isDisabled())
   assert.ok(await page.locator('#rally').isDisabled())
   await page.waitForTimeout(630)
   await shot(page, mode + '-combat')
@@ -116,80 +110,108 @@ async function controls(mobile) {
   console.log('Verified ' + mode + ' controls')
 }
 
-// Use the same coordinates and pointer events a player would. A sparse
-// touch stream deliberately skips over the middle of a pack.
-async function playPip(mobile) {
+// Exercise the economy through real pointer events. The gesture must
+// cross the loot, preserve the build selection and never order a herd.
+async function playHerd(mobile) {
   const page = await board(mobile ? 375 : 1280, mobile ? 667 : 768, mobile, true)
-  const input = mobile ? 'tap' : 'click'
-  const click = (sel) => page.locator(sel)[input]()
+  const click = (sel) => page.locator(sel)[mobile ? 'tap' : 'click']()
   const tap = ({ x, y }) => (mobile ? page.touchscreen.tap(x, y) : page.mouse.click(x, y))
+  const mode = mobile ? 'touch' : 'mouse'
+  await click('#lineup')
+  assert.equal(await page.locator('.pick.locked').count(), 6)
+  assert.equal(await page.locator('.pick.unfilled').count(), 3)
+  await shot(page, mode + '-lineup')
+  await click('summary')
+  assert.equal(await page.locator('details .forecast').count(), 8)
+  assert.match(await page.locator('details .forecast').nth(4).innerText(), /Ash wing/)
+  await click('summary')
+  await click('#resume')
+  await click('[data-build="1"]')
+  await tap(await pad(page, 0))
+  await click('[data-build="0"]')
+  await tap(await pad(page, 2))
+  await step(page, 1)
+  const opening = await page.evaluate(() => game.size)
   await click('#start')
-  await step(page, 2)
-  const [a, b] = await page.evaluate(() => [1, 3].map((i) => view.project(game.enemies[i], 0.72)))
+  await step(page, 12)
+  await shot(page, mode + '-loot')
+  assert.ok(await page.evaluate(() => game.hatched > game.size && game.size <= 7 && game.berries === 35))
+  const points = await page.evaluate(() => game.drops.map((d) => fx.lootPoint(d)))
+  assert.ok(points.length >= 2)
   if (mobile) {
     const session = await page.context().newCDPSession(page)
-    for (const [type, touchPoints] of [
-      ['touchStart', [a]],
-      ['touchMove', [b]],
-      ['touchEnd', []],
-    ])
-      await session.send('Input.dispatchTouchEvent', { type, touchPoints })
+    await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [points[0]] })
+    for (const point of points.slice(1))
+      await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point] })
+    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
     await session.detach()
   } else {
-    await page.mouse.move(a.x, a.y)
+    await page.mouse.move(points[0].x, points[0].y)
     await page.mouse.down()
-    await page.mouse.move(b.x, b.y)
+    for (const q of points.slice(1)) await page.mouse.move(q.x, q.y)
     await page.mouse.up()
   }
-  assert.equal(await page.evaluate(() => game.bops.length), 2)
-  assert.ok(await page.locator('#rally').isEnabled())
-  await step(page, 0.58)
-  assert.ok(await page.evaluate(() => game.bopHits >= 2 && game.charge >= 2))
-  const guard = await page.evaluate(() => view.project(game.dinos[0], 0.72))
-  await tap(guard)
-  assert.match(await page.locator('#orders').innerText(), /Triceratops/)
+  assert.ok(await page.locator('#orders').isHidden())
+  const loot = await page.evaluate(() => ({
+    collected: game.collected,
+    drops: game.drops.length,
+    charge: game.charge,
+  }))
+  assert.equal(loot.drops, 0)
+  assert.ok(loot.collected >= 10)
+  assert.equal(loot.collected, loot.charge)
+  await step(page, 0.6)
+  await tap(await pad(page, 0))
+  assert.match(await page.locator('#orders').innerText(), /150% power/)
+  assert.ok(await page.locator('#watch').isHidden())
+  await shot(page, mode + '-upgrade')
+  await click('#upgrade')
+  assert.equal(await page.evaluate(() => game.squads[2].rank), 2)
   await click('#cancel')
-  // Continue tapping real raiders until the power lights up.
-  for (let i = 0; i < 55 && !(await page.locator('#stampede.full').isVisible()); i++) {
-    const point = await page.evaluate(() => {
-      if (game.ammo < 1) return
-      const live = game.enemies.filter((e) => e.hp > 0)
-      const count = (t) => live.filter((e) => Math.hypot(t.x - e.x, t.z - e.z) < 1.55).length
-      const target = live.sort((a, b) => count(b) - count(a))[0]
-      if (target) return view.project(target, 0.72)
-    })
-    if (point) await tap(point)
-    await step(page, 0.65)
-  }
-  assert.ok(await page.locator('#stampede.full').isVisible())
-  await click('#stampede')
-  await step(page, 1.23)
-  assert.ok(await page.evaluate(() => game.stampedes === 1 && game.run > 0))
-  await shot(page, mobile ? 'touch-herd' : 'mouse-herd')
-  // Jump to a fresh final wave to test the boss prompt under heavy traffic.
+  await step(page, 1)
+  assert.ok(await page.locator('#watch').isVisible())
+  assert.ok(
+    await page.evaluate(() => {
+      const lead = game.leader
+      const front = parseFloat(document.getElementById('front').style.left)
+      return lead && Math.abs(front - (lead.s * 100) / game.level.paths[lead.lane].length) < 1
+    }),
+  )
+  await shot(page, mode + '-watch')
+  await step(page, 14)
+  assert.ok(await page.locator('#modal').isHidden())
+  await step(page, 40)
+  await page.waitForSelector('[data-unlock="2"]')
+  assert.match(await page.locator('.forecast').innerText(), /Diggers/)
+  await shot(page, mode + '-unlock')
+  const stopped = await page.evaluate(() => game.seconds)
+  await step(page, 5)
+  assert.equal(await page.evaluate(() => game.seconds), stopped)
+  const herd = await page.evaluate(() => ({ size: game.size, hatched: game.hatched }))
+  assert.ok(herd.hatched > opening * 2 && herd.size <= 7)
+  await click('[data-unlock="2"]')
+  assert.equal(await page.locator('[data-egg="4"]').count(), 1)
+  assert.equal(await page.locator('[data-build]').count(), 4)
   await page.reload()
-  await page.waitForSelector('#start')
-  await page.evaluate(() => {
-    game.wave = 7
-  })
-  await click('#start')
-  await step(page, 3.5)
-  await page.waitForSelector('#boss.warning')
-  await shot(page, mobile ? 'touch-king' : 'mouse-king')
-  await click('#boss')
-  await step(page, 0.65)
-  assert.ok(await page.evaluate(() => game.enemies.find((e) => e.kind === 'boss').roar > 5))
-  await step(page, 8.9)
-  await shot(page, mobile ? 'touch-diggers' : 'mouse-diggers')
+  await page.waitForSelector('[data-build="1"]')
+  assert.equal(await page.locator('[data-build]').count(), 3)
+  assert.equal(await page.locator('[data-egg="2"]').count(), 1)
+  await click('#lineup')
+  await click('[data-pick="2"]')
+  await click('[data-pick="0"]')
+  await click('#resume')
+  await page.waitForSelector('[data-build="2"]')
+  await page.reload()
+  await page.waitForSelector('[data-build="2"]')
   await page.close()
-  console.log('Verified ' + (mobile ? 'touch' : 'mouse') + ' swipe, stampede and roar interrupt')
+  console.log('Verified ' + mode + ' harvest, upgrade, hatch timing and permanent unlock')
 }
 
 async function campaign() {
   const page = await board(1280, 768, false, true)
   await page.click('#audio')
   await page.click('[data-build="1"]')
-  let q = await pad(page, 2)
+  const q = await pad(page, 2)
   await page.mouse.click(q.x, q.y)
   await step(page, 2)
   await page.mouse.click(q.x, q.y)
@@ -212,82 +234,110 @@ async function campaign() {
   await step(page, 2)
   assert.equal(await page.evaluate(() => game.clock), when)
   await page.click('#resume')
-  await step(page, 125)
+  assert.equal(await page.evaluate(() => view.eggs.count), 10)
+  for (let i = 0; i < 25 && (await page.evaluate(() => game.eggs === 10)); i++) await step(page, 1)
+  const fewer = await page.evaluate(() => view.eggs.count)
+  assert.ok(fewer < 10 && fewer > 0)
+  assert.equal(await page.locator('#lives').innerText(), fewer + '/10')
+  await shot(page, 'stolen')
+  await step(page, 70)
+  assert.equal(await page.evaluate(() => view.eggs.count), 0)
   assert.equal(await page.evaluate(() => game.state), 'lost')
   await page.click('#retry')
   await step(page, 0.4)
   const results = []
   for (let level = 0; level < 3; level++) {
     assert.equal(await page.evaluate(() => game.map), level)
+    assert.equal(await page.locator('[data-build]').count(), 3)
     await shot(page, 'map-' + level)
-    await page.click('#start')
-    // Advance the same fixed-step game and render real frames throughout every wave.
     const run = await page.evaluate(() => {
-      const plan = [
-        '00',
-        '21',
-        '34',
-        '43',
-        '52',
-        '61',
-        '11',
-        '21',
-        '31',
-        '51',
-        '41',
-        '01',
-        '11',
-        '61',
-        '31',
-        '21',
-      ]
-      const seen = new Set()
-      const perks = []
-
-      for (let i = 0; i < 1000 && !game.done; i++) {
-        if (game.giftOptions.length) {
-          const key = game.giftOptions[game.map]
-          document.querySelector('[data-gift="' + key + '"]').click()
-          if (!game.perks.has(key)) throw Error('Failed to equip ' + key)
-          perks.push(key)
+      const plan = '00 21 34 43 52 61 11 21 31 51 41 01 11 61 21 31 41 51 01 61 11'.split(' ')
+      let peak = 0,
+        raiders = 0
+      const seen = new Set(),
+        hazards = new Set(),
+        picks = []
+      let counter = '',
+        attack = '',
+        highFive = false
+      for (let i = 0; i < 980 && !game.done; i++) {
+        const offers = game.eggOptions
+        if (offers.length) {
+          if (game.wave === 5) counter = document.querySelector('.boss-tip').innerText
+          const next = [2, 3, 5].find((type) => offers.includes(type)) ?? offers[0]
+          document.querySelector('[data-unlock="' + next + '"]').click()
+          picks.push([game.wave + 1, game.deck.length])
         }
-        if (plan.length) {
-          const [site, type] = plan[0].split('').map(Number)
-          const built = game.squads.find((s) => s.site === site)
-          if (built ? game.upgrade(built) : game.build(site, type)) plan.shift()
+        if (i % 9 === 0) for (const d of [...game.drops]) game.collect(d)
+        if (i % 3 === 0) {
+          const j = plan.findIndex(
+            (a) => game.deck.includes(+a[1]) || game.squads.some((s) => s.site === +a[0]),
+          )
+          if (j >= 0) {
+            const [site, type] = plan[j].split('').map(Number)
+            const s = game.squads.find((s) => s.site === site)
+            if (s ? game.upgrade(s) || s.rank === 3 : game.build(site, type)) plan.splice(j, 1)
+          }
         }
+        if (i === 3) document.getElementById('start').click()
         if (game.state === 'fight') {
           seen.add(game.wave)
-          const live = game.enemies.filter((e) => e.hp > 0).sort((a, b) => a.left - b.left)
-          const focus = live.find((e) => e.kind === 'boss') ?? live[0]
-          const crowd = live.find((e) => live.filter((o) => Math.hypot(o.x - e.x, o.z - e.z) < 3).length >= 4)
-          if (focus && i % 10 === 0) game.bop(crowd ?? focus)
-          if (live.length >= 7) game.stampede()
-          if (focus && (focus.left < 5 || live.length >= 5)) game.use('rally', focus, focus)
-          if (crowd || live[0]?.left < 3.7) game.use('meteor', crowd ?? live[0])
+          if (game.surprise?.visible && game.surprise.age >= 0) hazards.add(game.wave + 1)
+          if (game.boss && !document.getElementById('boss').hidden && game.boss.skill < 1.5)
+            attack = document.getElementById('status').textContent
+          if (game.dinos.some((d) => d.cheer > 0 && d.friend !== undefined)) highFive = true
+          if (game.charge >= 100 && game.enemies.length > 6) document.getElementById('stampede').click()
         }
+        peak = Math.max(peak, game.size)
+        raiders = Math.max(raiders, game.enemies.length)
         advance(1 / 3)
       }
       advance(0.8)
       return {
         map: game.level.name,
-        perks,
-        stampedes: game.stampedes,
-        hits: game.bopHits,
         waves: seen.size,
-        hearts: game.life,
+        eggs: game.eggs,
+        picks,
+        hazards: [...hazards],
+        counter,
+        attack,
+        highFive,
         seconds: Math.round(game.seconds),
         score: game.score,
         stars: game.stars,
+        peak,
+        raiders,
+        hatched: game.hatched,
+        berries: game.collected,
+        stampedes: game.stampedes,
       }
     })
-    console.log(run)
     results.push(run)
+    console.log(run)
     assert.equal(run.waves, 8)
-    assert.equal(run.perks.length, 2)
-    assert.ok(run.stampedes > 0 && run.hits > 10)
-    assert.ok(run.hearts > 0)
     assert.ok(run.seconds >= 180 && run.seconds <= 300)
+    assert.ok(
+      run.peak >= 12 &&
+        run.peak <= 18 &&
+        run.hatched > 2 * run.peak &&
+        run.stampedes > 0 &&
+        run.berries > 400,
+    )
+    assert.ok(run.eggs > 0)
+    assert.ok(run.raiders <= 8)
+    assert.deepEqual(run.hazards, [3, 5, 7])
+    assert.match(
+      run.counter,
+      [/King Chomp.*Seed pod/s, /Magma Max.*Ptera/s, /Captain Splash.*Ankylo/s][level],
+    )
+    assert.equal(run.attack, ['Big sneeze!', 'Lava slam!', 'Bubble blast!'][level])
+    assert.ok(run.highFive)
+    assert.deepEqual(run.picks, [
+      [2, 4],
+      [4, 5],
+      [6, 6],
+    ])
+    assert.equal(await page.evaluate(() => view.eggs.count), run.eggs)
     await shot(page, 'party-' + level)
     await step(page, 4)
     if (level < 2) {
@@ -301,6 +351,24 @@ async function campaign() {
   await page.waitForSelector('#map')
   assert.equal(await page.evaluate(() => view.hat), 2)
   assert.equal(await page.evaluate(() => game.map), 2)
+  assert.equal(await page.evaluate(() => game.level.waves[2].name), 'Island hoppers')
+  await page.click('#lineup')
+  await page.click('summary')
+  assert.match(await page.locator('details .forecast').nth(2).innerText(), /Island hoppers/)
+  await page.click('summary')
+  await page.click('[data-pick="5"]')
+  await page.click('[data-pick="4"]')
+  assert.match(await page.locator('.dialog .warning').innerText(), /Flyers/)
+  await page.click('[data-pick="4"]')
+  await page.click('[data-pick="5"]')
+  assert.equal(await page.locator('.dialog .warning').count(), 0)
+  await page.click('[data-pick="7"]')
+  await page.click('[data-pick="0"]')
+  await page.click('#resume')
+  assert.equal(await page.locator('[data-build="0"]').count(), 0)
+  await page.reload()
+  await page.waitForSelector('[data-build="7"]')
+  assert.equal(await page.locator('[data-build]').count(), 3)
   await page.click('#map')
   assert.equal(await page.locator('[data-level]:disabled').count(), 0)
   for (const [i, r] of results.entries()) {
@@ -319,8 +387,8 @@ try {
   await controls(false)
   await controls(true)
   if (!prod) {
-    await playPip(true)
-    await playPip(false)
+    await playHerd(true)
+    await playHerd(false)
     await campaign()
   } else {
     const page = await browser.newPage({ viewport: { width: 1280, height: 768 }, offline: true })

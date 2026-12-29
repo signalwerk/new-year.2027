@@ -1,4 +1,6 @@
-import { bake, ball, box, cyl, group, hoop, rod, stone, tau, vec, type Part } from './shapes'
+import { CircleGeometry, Mesh, MeshBasicMaterial } from 'three'
+import { crater, EVENT_WARNING, type Surprise } from './surprises'
+import { shade, bake, ball, box, cyl, group, hoop, rod, stone, tau, vec, type Part } from './shapes'
 import { seed, type Level } from './levels'
 
 export function crystal(g: Part, x: number, z: number, s: number) {
@@ -40,8 +42,7 @@ export function fungus(g: Part, x: number, z: number, s: number) {
 }
 export function volcano(world: Part, g: Part, level: Level) {
   const rng = seed(382),
-    x = -5.74,
-    z = -6.52
+    { x, z } = crater
   const cone = group(g, x, 0, z)
   cyl(cone, 0x4a3546, 0, 1.35, 0, 1.32, 2.95, 2.76, 11)
   cyl(cone, 0x704057, 0, 2.74, 0, 1.05, 1.43, 0.69, 11)
@@ -161,8 +162,8 @@ export function lagoon(
       )
   }
   // A small islet with a pearl in its shell.
-  const x = -6.45,
-    z = -5.33
+  const x = 0,
+    z = -6.76
   fill('#fffbdd', x, z, 3.014, 2.637)
   fill('#58e8d6', x, z, 2.876, 2.519)
   fill('#19bed6', x, z, 2.53, 2.253)
@@ -193,5 +194,140 @@ export function lagoon(
   bake(surf, false)
   return (t: number) => {
     surf.position.x = Math.sin(t * 1.96) * 0.22
+  }
+}
+
+// Reuse one prop per island. The simulation owns the footprint and the
+// clock, so the warning, the toy and any contact agree at both speeds.
+export function hazardProp(world: Part, biome: Level['biome']) {
+  const prop = group(world)
+  prop.visible = false
+  if (biome === 'bay') {
+    const pool = new Mesh(
+      new CircleGeometry(1, 48),
+      new MeshBasicMaterial({
+        color: 0x13d7ef,
+        transparent: true,
+        opacity: 0.66,
+        depthWrite: false,
+      }),
+    )
+    pool.rotation.x = -Math.PI / 2
+    prop.add(pool)
+    const edge = group(prop)
+    for (let i = 0; i < 34; i++) {
+      const a = (i * tau) / 34
+      const r = 0.96 + 0.021 * Math.sin(a * 7)
+      ball(
+        edge,
+        i % 3 ? 0xb9ffff : 0x5df4ed,
+        r * Math.sin(a),
+        0,
+        r * Math.cos(a),
+        0.11,
+        0.058,
+        0.057,
+        7,
+      ).rotation.y = a
+      if (i % 2)
+        ball(
+          edge,
+          0xeaffff,
+          0.81 * Math.sin(a),
+          0.016,
+          0.81 * Math.cos(a),
+          0.079,
+          0.018,
+          0.024,
+          6,
+        ).rotation.y = a
+    }
+    bake(edge, false, false)
+    const foam = group(prop)
+    for (let i = 0; i < 15; i++) {
+      const a = 2.4 * i,
+        r = 0.23 + 0.14 * (i % 4)
+      ball(foam, 0x93fcff, r * Math.sin(a), 0.012, r * Math.cos(a), 0.096, 0.017, 0.021, 6).rotation.y = a
+    }
+    bake(foam, false, false)
+    return (s?: Surprise) => {
+      prop.visible = !!s?.visible && s.age >= 0
+      if (!prop.visible || !s) return
+      prop.position.set(s.center.x, 0.145 + Math.sin(s.age * 7) * 0.024, s.center.z)
+      prop.scale.set(s.radius, 1.8, s.radius)
+      edge.rotation.y = -s.age * 0.31
+      foam.rotation.y = s.age * 0.79
+    }
+  }
+  const fire = biome === 'lava'
+  const rock = group(prop)
+  stone(rock, fire ? 0xffab0d : 0x76606b, 0, 0, 0, 0.89, 0.89, 0.89, 1)
+  for (let i = 0; i < 15; i++) {
+    const y = 1 - (2 * (i + 0.5)) / 15,
+      r = Math.sqrt(1 - y * y),
+      a = 2.4 * i
+    const c = fire ? (i % 3 ? 0xc43325 : 0x672e45) : i % 3 ? 0x948283 : 0xc2a07b
+    stone(rock, c, 0.69 * r * Math.cos(a), 0.69 * y, 0.69 * r * Math.sin(a), 0.295, 0.299, 0.271)
+  }
+  if (!fire) {
+    for (let i = 0; i < 8; i++) {
+      const x = Math.cos(i * 2.4) * 0.5,
+        z = Math.sin(i * 2.4) * 0.5
+      stone(rock, i % 2 ? 0x6bb830 : 0x98d744, x, 0.683, z, 0.38, 0.34, 0.36)
+    }
+    for (const j of [-1, 0, 1])
+      ball(rock, 0xa9d82a, j * 0.19, 1, 0, 0.104, 0.273, 0.138, 7).rotation.z = -j * 0.86
+  }
+  bake(rock, false)
+  const shadow = shade(prop, 0, 0, 1.35, 1.19, 0.61, 0.09)
+  const flecks = Array.from({ length: fire ? 10 : 6 }, (_, i) => {
+    const g = group(prop)
+    stone(g, fire ? (i % 3 ? 0xffdd37 : 0xff6419) : i % 2 ? 0xffe6ba : 0xdbac71, 0, 0, 0, 1)
+    bake(g, false, false)
+    return g
+  })
+  return (s?: Surprise) => {
+    prop.visible = !!s?.visible && (fire ? s.age < 0 : s.age >= 0)
+    if (!prop.visible || !s) return
+    const f = fire ? 1 + s.age / EVENT_WARNING : s.fraction
+    const scale = fire ? 0.75 * Math.min(1, f * 7) : Math.min(1, f * 12, (1 - f) * 10)
+    prop.position.set(s.center.x, 0, s.center.z)
+    rock.scale.setScalar(scale)
+    if (fire) {
+      // A low ballistic arc stays in frame above the volcano on phones.
+      const offset = (u: number) =>
+        vec(
+          (crater.x - s.center.x) * (1 - u),
+          3.32 - 2.85 * u + 7.3 * u * (1 - u),
+          (crater.z - s.center.z) * (1 - u),
+        )
+      rock.position.copy(offset(f))
+      rock.rotation.set(3.2 * f, 5.7 * f, 0)
+      shadow.position.x = rock.position.x
+      shadow.position.z = rock.position.z
+      shadow.material.opacity = 0.12 + 0.45 * f
+      flecks.forEach((g, i) => {
+        const u = f - 0.017 * (1 + i)
+        g.position.copy(offset(Math.max(0, u)))
+        g.position.z += Math.cos(i + f * 10) * 0.22
+        g.position.x += Math.sin(i + f * 8) * 0.13
+        g.scale.setScalar(u < 0 ? 0 : scale * (0.62 - i * 0.049))
+      })
+    } else {
+      const next = s.at(f + 0.01)
+      prop.rotation.y = Math.atan2(next.x - s.center.x, next.z - s.center.z)
+      rock.rotation.x = (f * (s.level.paths[s.lane].length - 9.4)) / 0.88
+      rock.position.y = scale * (0.9 + Math.abs(Math.sin(f * 33)) * 0.16)
+      shadow.material.opacity = scale * 0.6
+      flecks.forEach((g, i) => {
+        const u = (f * 6 + i * 0.38) % 1
+        g.position.set(
+          (i % 2 ? 1 : -1) * (0.35 + 0.63 * u),
+          0.08 + Math.sin(Math.PI * u) * 0.57,
+          -0.46 - u * 1.53,
+        )
+        g.scale.setScalar((1 - u) * 0.34 * scale)
+      })
+    }
   }
 }

@@ -47,13 +47,8 @@ export class AudioKit {
       })
     }
     switch (cue) {
-      case 'launch':
-        beep(220, 991, 0.185, 0.25)
-        beep(405, 1519, 0.2, 0.082, 0.045)
-        break
-      case 'bop':
-        beep(427 + value * 56, 90, 0.235, 0.43)
-        if (value > 1) tune([784, 988, 1175, 1568].slice(0, Math.min(4, value)), 0.049)
+      case 'drop':
+        beep(570, 803, 0.112, 0.072)
         break
       case 'stampede':
         tune([196, 247, 294, 392, 392, 523], 0.085)
@@ -70,8 +65,14 @@ export class AudioKit {
         beep(108, 332, 0.21, 0.25, 0, 'triangle')
         beep(232, 86, 0.24, 0.19, 0.113)
         break
+      case 'bonk':
+        beep(187, 47, 0.24, 0.61, 0, 'triangle')
+        beep(255, 919, 0.19, 0.29, 0.054)
+        beep(919, 460, 0.21, 0.18, 0.208)
+        break
       case 'save':
-      case 'silence':
+        tune([659, 988, 1319], 0.081)
+        break
       case 'rescue':
         tune([523, 1046, 784])
         break
@@ -90,9 +91,6 @@ export class AudioKit {
         break
       case 'clear':
         tune([587, 784, 987, 1174])
-        break
-      case 'surge':
-        tune([523, 784, 1046], 0.076)
         break
       case 'heal':
         beep(621, 936, 0.29, 0.081)
@@ -113,17 +111,48 @@ export class AudioKit {
         beep(330, 660, 0.23)
         beep(615, 992, 0.33, 0.2, 0.13)
         break
-      case 'heart':
+      case 'stolen':
         beep(294, 69, 0.47, 0.42, 0, 'triangle')
         break
-      case 'roar':
-      case 'meteor':
+      case 'inhale':
+        beep(145, 375, 0.94, 0.142, 0, 'triangle')
+        beep(190, 455, 0.61, 0.17, 0.53)
+        break
+      case 'sneeze':
+        beep(700, 126, 0.33, 0.42, 0, 'triangle')
+        beep(320, 53, 0.46, 0.39, 0.12, 'triangle')
+        beep(912, 470, 0.2, 0.16, 0.35)
+        break
+      case 'bubbles':
+      case 'flood':
+        for (let i = 0; i < 6; i++) beep(255 + i * 67, 446 + i * 173, 0.16, 0.18, i * 0.082)
+        break
+      case 'popBubble':
+        beep(450, 1540, 0.134, 0.28)
+        break
+      case 'pals':
+        beep(780, 1060, 0.136, 0.087)
+        beep(990, 1396, 0.119, 0.086, 0.135)
+        break
+      case 'rumble':
+        beep(114, 45, 0.54, 0.26, 0, 'triangle')
+        beep(148, 78, 0.51, 0.21, 0.33, 'triangle')
+        break
+      case 'roll':
+        for (let i = 0; i < 12; i++) beep(i % 2 ? 109 : 128, 43, 0.29, 0.22, 0.249 * i, 'triangle')
+        break
+      case 'slam':
+      case 'impact':
+        beep(89, 24, 0.72, 0.64)
+        beep(212, 51, 0.58, 0.37, 0.063, 'triangle')
+        beep(86, 28, 0.44, 0.38, 0.24)
+        break
       case 'knock':
         beep(156, 28, 0.52, 0.59)
         beep(240, 45, 0.33, 0.36, 0.085, 'triangle')
         break
       case 'coin':
-        beep(890, 1120, 0.132, 0.18)
+        beep(760 + Math.min(20, value) * 15, 1220, 0.132, 0.18)
         beep(1350, 1450, 0.237, 0.087, 0.063)
         break
       case 'hit':
