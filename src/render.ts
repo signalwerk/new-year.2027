@@ -59,6 +59,7 @@ export class Renderer {
   private seen = 20
   private above = 8
   private safeTop = 0
+  private safeLeft = 0
   private count = 0
   /** Where the divider's arrow points right now, -1 up to 1 down. */
   private arrows = new WeakMap<Split, number>()
@@ -81,7 +82,9 @@ export class Renderer {
     this.viewW = this.w / this.scale
     this.viewH = this.h / this.scale
     this.horizon = this.viewH * (this.h > this.w ? 0.62 : 0.7)
-    this.safeTop = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-top')) || 0
+    const style = getComputedStyle(document.documentElement)
+    this.safeTop = parseFloat(style.getPropertyValue('--safe-top')) || 0
+    this.safeLeft = parseFloat(style.getPropertyValue('--safe-left')) || 0
   }
 
   draw(sim: Sim, alpha: number, ui: Ui) {
@@ -1076,7 +1079,6 @@ export class Renderer {
   private hud(sim: Sim, ui: Ui, pass: Pass) {
     const mid = this.w / 2
     const unit = Math.min(this.w, this.h)
-    const top = this.safeTop + 22
 
     if (sim.phase === 'title') {
       const tall = this.h > this.w
@@ -1110,6 +1112,9 @@ export class Renderer {
 
     const c = this.ctx
     const size = Math.max(24, unit * 0.062)
+    // Leave room for the sticker outlines and the crowd counter's growth pulse.
+    const top = this.safeTop + 16 + size * 0.55
+    const left = this.safeLeft + 16
     // Keep long scores clear of the pause button on narrow screens.
     const score = String(ui.score)
     const scoreSize = this.fit(score, size, Math.max(0.25, 1 - 232 / this.w))
@@ -1119,7 +1124,7 @@ export class Renderer {
     const small = size * 0.72
     const icon = small * 1.15
     c.save()
-    c.translate(16 + icon * 0.6, top + small * 0.56)
+    c.translate(left + icon * 0.73, top + small * 0.56)
     if (pass === EDGE) c.translate(2, 2)
     c.scale(icon, icon)
     this.walker(pass, { phase: 1.57, air: true, mouth: 0.32, squash: 0 })
@@ -1129,11 +1134,11 @@ export class Renderer {
       this.countAt = ui.time
     }
     const pop = small * (1 + 0.45 * Math.max(0, 1 - (ui.time - this.countAt) * 5))
-    this.text(pass, String(sim.walkers.length), 16 + icon * 1.55, top - (pop - small) / 2, pop, 0)
+    this.text(pass, String(sim.walkers.length), left + icon * 1.68, top - (pop - small) / 2, pop, 0)
+    const r = small * 0.14
     for (let i = 0; i < DOTS_PER_WALKER; i++) {
-      const r = small * 0.14
       c.beginPath()
-      c.arc(18 + i * r * 3.4 + (pass === EDGE ? 2 : 0), top + small * 1.95 + (pass === EDGE ? 2 : 0), r * 0.7, 0, 7)
+      c.arc(left + r * (2.75 + i * 3.4) + (pass === EDGE ? 2 : 0), top + small * 1.95 + (pass === EDGE ? 2 : 0), r * 0.7, 0, 7)
       this.pen(pass, r * 0.7, i < sim.bank ? 'ink' : 'paper', r * 1.7)
     }
 
