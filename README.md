@@ -2,12 +2,21 @@
 
 Mit nur einer Taste hältst du eine ganze Truppe kleiner, marschierender Wesen am Leben.
 
+## Live Versions
+
+- <https://signalwerk.github.io/new-year.2027/dev/> – Spiel ohne persönlichen Gruss
+- <https://signalwerk.github.io/new-year.2027/game/neo/> – Mit Neujahrsgruss für Neo
+- <https://signalwerk.github.io/new-year.2027/luan/> – Mit Neujahrsgruss für Luan
+
+## Entwicklung
+
     npm install
     npm run dev        # zeigt auch eine Adresse fürs Handy im selben WLAN an
     npm run build      # erzeugt in dist/ eine statische Website für jeden beliebigen Unterordner
 
-Die Neujahrsgrüsse öffnen sich unter `/luan/` und `/game/neo/` jeweils vor dem gleichen Spiel.
-Unter `/` und `/dev/` öffnet sich das Spiel direkt. Die Texte stehen in `src/greetings.ts`.
+Die Texte der Neujahrsgrüsse stehen in `src/greetings.ts`.
+
+## Steuerung
 
 **Tippe auf den Bildschirm** oder drücke die **Leertaste**. Die erste Figur hüpft und hinterlässt
 drei kleine Striche auf dem Boden. Alle anderen hüpfen, sobald sie die Striche erreichen.
