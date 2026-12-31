@@ -21,6 +21,8 @@ const BASELINE = 65
 const TEXT_OUTLINE = 28
 const WORD_SPACE = 36
 const WALKER_WIDTH = 68
+const TITLE = document.title.toUpperCase()
+const HOP_HINT = 'ZUM HÜPFEN TIPPEN'
 
 /**
  * Everything is drawn three times: a cut edge, the yellow sticker, the black ink.
@@ -277,7 +279,7 @@ export class Renderer {
     this.pen(pass, h.left > 0 ? 0.22 : 0.08, undefined, h.left > 0 ? HALO : 0.12)
     if (!front || h.left <= 0) return
     // Times two, as often as there are pips left.
-    this.text(pass, 'X2', h.x, h.y - 3.2 - h.pulse * 0.15, 0.85 * k, 0.5, -1, 0.07)
+    this.text(pass, '×2', h.x, h.y - 3.2 - h.pulse * 0.15, 0.85 * k, 0.5, -1, 0.07)
     for (let i = 0; i < h.left; i++) {
       c.beginPath()
       c.arc(h.x + (i - (h.left - 1) / 2) * 0.42, h.y - 1.95, 0.1, 0, 7)
@@ -1078,19 +1080,16 @@ export class Renderer {
 
     if (sim.phase === 'title') {
       const tall = this.h > this.w
-      const size = Math.min(this.fit('SINGLE', this.h * 0.11, 0.8, true), 150)
+      const lines = tall ? TITLE.split(' ') : [TITLE]
+      const max = tall ? Math.min(this.h * 0.11, 150) : this.h * 0.17
+      const size = Math.min(...lines.map(line => this.fit(line, max, 0.8, true)))
       const y = tall ? this.h * 0.17 : this.h * 0.11
-      if (tall) {
-        this.text(pass, 'SINGLE', mid, y, size, 0.5, ui.time)
-        this.text(pass, 'FILE', mid, y + size * 1.62, size, 0.5, ui.time)
-      } else {
-        this.text(pass, 'SINGLE FILE', mid, y, this.fit('SINGLE FILE', this.h * 0.17, 0.8, true), 0.5, ui.time)
-      }
-      const small = this.fit('TAP TO HOP', unit * 0.045, 0.8)
+      lines.forEach((line, i) => this.text(pass, line, mid, y + i * size * 1.62, size, 0.5, ui.time))
+      const small = this.fit(HOP_HINT, unit * 0.045, 0.8)
       // Move the prompt below the tape when it would overlap the walkers.
-      const belowTitle = y + size * 3.6
+      const belowTitle = y + size * (1.62 * lines.length + 0.36)
       const fits = tall && belowTitle + small * 1.5 < (this.horizon - 1.6) * this.scale
-      this.text(pass, 'TAP TO HOP', mid, fits ? belowTitle : (this.horizon + 1.35) * this.scale, small)
+      this.text(pass, HOP_HINT, mid, fits ? belowTitle : (this.horizon + 1.35) * this.scale, small)
       return
     }
 
@@ -1099,11 +1098,13 @@ export class Renderer {
       if (t === 0) return
       const size = this.fit(String(ui.score), Math.min(this.h * 0.17, this.w * 0.24)) * (0.7 + 0.3 * t)
       const y = this.h * 0.22
-      const small = this.fit('TAP TO MARCH', unit * 0.05, 0.8)
-      this.text(pass, ui.newBest ? 'NEW BEST' : 'STEPS', mid, y - size * 0.33 - small * 1.7, small)
+      const restart = 'ZUM NEUSTART TIPPEN'
+      const small = this.fit(restart, unit * 0.05, 0.8)
+      const label = ui.newBest ? 'NEUER REKORD!' : ui.score === 1 ? 'SCHRITT' : 'SCHRITTE'
+      this.text(pass, label, mid, y - size * 0.33 - small * 1.7, small)
       this.text(pass, String(ui.score), mid, y, size)
-      if (!ui.newBest) this.text(pass, `BEST ${ui.best}`, mid, y + size * 1.33 + small * 0.7, small)
-      if (sim.overFor > 0.9) this.text(pass, 'TAP TO MARCH', mid, y + size * 1.33 + small * (ui.newBest ? 0.7 : 2.9), small)
+      if (!ui.newBest) this.text(pass, `REKORD ${ui.best}`, mid, y + size * 1.33 + small * 0.7, small)
+      if (sim.overFor > 0.9) this.text(pass, restart, mid, y + size * 1.33 + small * (ui.newBest ? 0.7 : 2.9), small)
       return
     }
 
@@ -1137,11 +1138,12 @@ export class Renderer {
     }
 
     if (ui.paused) {
-      const big = this.fit('PAUSED', this.h * 0.12)
-      this.text(pass, 'PAUSED', mid, this.h * 0.28, big)
-      this.text(pass, 'TAP', mid, this.h * 0.28 + big * 1.6, big * 0.4)
+      const big = this.fit('PAUSE', this.h * 0.12)
+      const resume = 'ZUM FORTSETZEN TIPPEN'
+      this.text(pass, 'PAUSE', mid, this.h * 0.28, big)
+      this.text(pass, resume, mid, this.h * 0.28 + big * 1.6, this.fit(resume, big * 0.4))
     } else if (ui.hint) {
-      this.text(pass, 'TAP TO HOP', mid, this.h * 0.25, this.fit('TAP TO HOP', unit * 0.055, 0.8))
+      this.text(pass, HOP_HINT, mid, this.h * 0.25, this.fit(HOP_HINT, unit * 0.055, 0.8))
     }
   }
 }

@@ -47,7 +47,8 @@ function onEvent(e: SimEvent) {
       store.set('single-file.best', String(best))
     }
     slowFor = 0.8
-    news.textContent = `Game over. ${score} steps. ${newBest ? 'New best.' : `Best ${best}.`} Press space to march again.`
+    const record = newBest ? 'Neuer Rekord!' : `Dein Rekord liegt bei ${best} ${best === 1 ? 'Schritt' : 'Schritten'}.`
+    news.textContent = `Spiel vorbei. ${score} ${score === 1 ? 'Schritt' : 'Schritte'}. ${record} Tippe oder drücke die Leertaste für eine neue Runde.`
   }
   if (e.type === 'die' && !band.muted) navigator.vibrate?.(e.left ? 25 : 120)
   if (sim.phase !== 'title') band.play(e)
@@ -150,7 +151,7 @@ function frame(now: number) {
   const pressed = String(paused)
   if (pauseButton.getAttribute('aria-pressed') !== pressed) {
     pauseButton.setAttribute('aria-pressed', pressed)
-    pauseButton.setAttribute('aria-label', paused ? 'Resume' : 'Pause')
+    pauseButton.setAttribute('aria-label', paused ? 'Spiel fortsetzen' : 'Spiel pausieren')
   }
 
   // Teach by nudging: only until the player has done it once or twice.
