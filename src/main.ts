@@ -1,5 +1,6 @@
 import './style.css'
 import { Band } from './audio.ts'
+import { greetings } from './greetings.ts'
 import { Renderer } from './render.ts'
 import { Sim } from './sim.ts'
 import type { SimEvent } from './sim.ts'
@@ -9,6 +10,7 @@ const canvas = document.querySelector<HTMLCanvasElement>('#game')!
 const pauseButton = document.querySelector<HTMLButtonElement>('#pause')!
 const muteButton = document.querySelector<HTMLButtonElement>('#mute')!
 const news = document.querySelector<HTMLElement>('#news')!
+const greeting = document.querySelector<HTMLDialogElement>('#greeting')!
 
 const store = {
   get: (k: string) => {
@@ -72,6 +74,20 @@ function press() {
   sim.press()
 }
 
+const recipient = window.location.pathname.toLowerCase().replace(/\/index\.html$/, '/').split('/').filter(Boolean).at(-1)
+if (recipient === 'luan' || recipient === 'neo') {
+  const { title, message } = greetings[recipient]
+  document.querySelector('#greeting-title')!.textContent = title
+  document.querySelector('#greeting-message')!.textContent = message
+  greeting.addEventListener('cancel', (event) => event.preventDefault())
+  document.querySelector('#greeting-start')!.addEventListener('click', () => {
+    greeting.close()
+    canvas.focus()
+    press()
+  })
+  greeting.showModal()
+}
+
 canvas.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return
   e.preventDefault()
@@ -83,6 +99,7 @@ canvas.addEventListener('touchstart', (e) => e.preventDefault(), { passive: fals
 
 const KEYS = new Set(['Space', 'ArrowUp', 'Enter', 'KeyW'])
 window.addEventListener('keydown', (e) => {
+  if (greeting.open) return
   if (e.metaKey || e.ctrlKey || e.altKey) return
   if (e.code === 'KeyM' && !e.repeat) return toggleMute()
   if ((e.code === 'KeyP' || e.code === 'Escape') && !e.repeat) return pause(!paused)

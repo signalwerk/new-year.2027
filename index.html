@@ -8,11 +8,11 @@
     <meta name="theme-color" content="#74391f" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="preload" href="/fonts/AlloRound-Bold.woff2" as="font" type="font/woff2" crossorigin />
   </head>
   <body>
-    <canvas id="game" role="img" aria-label="Eine Reihe. Tippe auf den Bildschirm oder drücke die Leertaste, damit alle der Reihe nach hüpfen."></canvas>
+    <canvas id="game" tabindex="-1" role="img" aria-label="Eine Reihe. Tippe auf den Bildschirm oder drücke die Leertaste, damit alle der Reihe nach hüpfen."></canvas>
     <button id="pause" class="round" type="button" aria-label="Spiel pausieren" aria-pressed="false" hidden>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path class="off" d="M8 5.5v13M16 5.5v13" />
@@ -27,6 +27,11 @@
       </svg>
     </button>
     <p id="news" aria-live="polite"></p>
+    <dialog id="greeting" aria-labelledby="greeting-title" aria-describedby="greeting-message">
+      <h1 id="greeting-title"></h1>
+      <p id="greeting-message"></p>
+      <button id="greeting-start" type="button" autofocus>Spiel starten</button>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
