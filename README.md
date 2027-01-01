@@ -73,7 +73,8 @@ Jeder Sprung ist gleich hoch. Es kommt also auf den richtigen Moment an.
 
 ## Ranglisten
 
-Nach einer Runde kannst du deine Schritte unter einem Namen eintragen. Für Neo, Luan und
+Nach einer Runde kannst du deine Schritte mit «Eintragen» unter einem Namen speichern.
+Das Spiel merkt sich pro Browser und Version den zuletzt eingetragenen Namen. Für Neo, Luan und
 die neutrale Version gibt es je zwei Listen. «Beste Runde» zählt den höchsten Einzelwert,
 «Schritte insgesamt» summiert die eingetragenen Runden pro Name. Ohne Verbindung zeigt das
 Spiel die Einträge dieses Browsers. Offene Einträge werden bei der nächsten Verbindung zur

@@ -1100,11 +1100,14 @@ export class Renderer {
       if (t === 0) return
       const size = this.fit(String(ui.score), Math.min(this.h * 0.17, this.w * 0.24)) * (0.7 + 0.3 * t)
       const y = this.h * 0.22
-      const label = ui.newBest ? 'NEUER REKORD!' : ui.score === 1 ? 'SCHRITT' : 'SCHRITTE'
+      const label = ui.newBest ? 'NEUER GERÄTEREKORD!' : ui.score === 1 ? 'SCHRITT' : 'SCHRITTE'
       const small = this.fit(label, unit * 0.05, 0.8)
       this.text(pass, label, mid, y - size * 0.33 - small * 1.7, small)
       this.text(pass, String(ui.score), mid, y, size)
-      if (!ui.newBest) this.text(pass, `REKORD ${ui.best}`, mid, y + size * 1.33 + small * 0.7, small)
+      if (!ui.newBest) {
+        const record = `GERÄTEREKORD ${ui.best}`
+        this.text(pass, record, mid, y + size * 1.33 + small * 0.7, this.fit(record, small))
+      }
       return
     }
 

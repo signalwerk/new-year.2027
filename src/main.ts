@@ -14,7 +14,6 @@ const news = document.querySelector<HTMLElement>('#news')!
 const greeting = document.querySelector<HTMLDialogElement>('#greeting')!
 const recipient = window.location.pathname.toLowerCase().replace(/\/index\.html$/, '/').split('/').filter(Boolean).at(-1)
 const build = recipient === 'neo' || recipient === 'luan' ? recipient : 'dev'
-const leaderboard = createLeaderboard(build, restart)
 
 const store = {
   get: (k: string) => {
@@ -33,6 +32,7 @@ const store = {
   },
 }
 
+const leaderboard = createLeaderboard(build, restart, store)
 const calm = window.matchMedia('(prefers-reduced-motion: reduce)')
 const view = new Renderer(canvas)
 const band = new Band(store.get('single-file.muted') === '1')
@@ -55,7 +55,7 @@ function onEvent(e: SimEvent) {
       store.set(bestKey, String(best))
     }
     slowFor = 0.8
-    const record = newBest ? 'Neuer Rekord!' : `Dein Rekord liegt bei ${best} ${best === 1 ? 'Schritt' : 'Schritten'}.`
+    const record = newBest ? 'Neuer Geräterekord!' : `Der Geräterekord liegt bei ${best} ${best === 1 ? 'Schritt' : 'Schritten'}.`
     news.textContent = `Spiel vorbei. ${score} ${score === 1 ? 'Schritt' : 'Schritte'}. ${record}`
     window.setTimeout(() => leaderboard.show(score, best, newBest), 850)
   }

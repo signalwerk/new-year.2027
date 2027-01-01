@@ -7,7 +7,10 @@ const defaults: Record<Build, string> = { dev: 'Gast', neo: 'Neo', luan: 'Luan' 
 const formatSteps = new Intl.NumberFormat('de-CH')
 const workerUrl = import.meta.env.VITE_LEADERBOARD_URL?.trim().replace(/\/+$/, '')
 
-export function createLeaderboard(build: Build, restart: () => void) {
+export function createLeaderboard(build: Build, restart: () => void, store: {
+  get(key: string): string | null
+  set(key: string, value: string): void
+}) {
   const dialog = document.querySelector<HTMLDialogElement>('#leaderboard')!
   const result = document.querySelector<HTMLElement>('#round-result')!
   const form = document.querySelector<HTMLFormElement>('#score-form')!
@@ -18,7 +21,9 @@ export function createLeaderboard(build: Build, restart: () => void) {
   const empty = document.querySelector<HTMLElement>('#leaderboard-empty')!
   const playAgain = document.querySelector<HTMLButtonElement>('#play-again')!
   const prefix = `single-file.runs.${build}.`
+  const nameKey = `single-file.last-name.${build}`
   const memory = new Map<string, LocalRun>()
+  let lastName = defaults[build]
   let current: { id: string; steps: number } | undefined
   let refreshing = false
   let refreshRequested = false
@@ -109,6 +114,8 @@ export function createLeaderboard(build: Build, restart: () => void) {
       return
     }
     remember({ ...run, synced: false })
+    lastName = run.name
+    store.set(nameKey, lastName)
     current = undefined
     form.hidden = true
     render(rankRuns(readLocal()))
@@ -119,6 +126,7 @@ export function createLeaderboard(build: Build, restart: () => void) {
 
   dialog.addEventListener('cancel', (event) => event.preventDefault())
   playAgain.addEventListener('click', () => {
+    current = undefined
     dialog.close()
     restart()
   })
@@ -132,10 +140,10 @@ export function createLeaderboard(build: Build, restart: () => void) {
     show(steps: number, personalBest: number, newBest: boolean) {
       const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
       current = { id, steps }
-      name.value = defaults[build]
+      name.value = store.get(nameKey) ?? lastName
       name.setCustomValidity('')
       form.hidden = false
-      result.textContent = `${formatSteps.format(steps)} ${steps === 1 ? 'Schritt' : 'Schritte'}. ${newBest ? 'Neuer Rekord!' : `Dein Rekord: ${formatSteps.format(personalBest)}`}`
+      result.textContent = `${formatSteps.format(steps)} ${steps === 1 ? 'Schritt' : 'Schritte'}. ${newBest ? 'Neuer Geräterekord!' : `Geräterekord: ${formatSteps.format(personalBest)}`}`
       status.textContent = workerUrl ? 'Rangliste wird geladen …' : 'Nur auf diesem Gerät gespeichert'
       render(rankRuns(readLocal()))
       dialog.showModal()
