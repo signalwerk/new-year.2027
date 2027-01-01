@@ -6,7 +6,7 @@ export type Rankings = { best: Standing[]; total: Standing[] }
 
 export const nameLimit = 24
 export const batchLimit = 20
-export const rankingLimit = 5
+export const rankingLimit = 20
 
 export function validRun(value: unknown): value is Run {
   if (typeof value !== 'object' || value === null) return false

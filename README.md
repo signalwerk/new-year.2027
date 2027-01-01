@@ -77,7 +77,7 @@ Nach einer Runde kannst du deine Schritte mit «Eintragen» unter einem Namen sp
 Das Spiel merkt sich pro Browser und Version den zuletzt eingetragenen Namen. Für Neo, Luan und
 die neutrale Version gibt es je zwei Listen. «Beste Runde» zählt den höchsten Einzelwert,
 «Schritte insgesamt» summiert die eingetragenen Runden pro Name. Beide Listen zeigen die
-ersten fünf Plätze. Ohne Verbindung zeigt das Spiel die Einträge dieses Browsers.
+ersten 20 Plätze. Ohne Verbindung zeigt das Spiel die Einträge dieses Browsers.
 Offene Einträge werden bei der nächsten Verbindung zur
 Rangliste übertragen.
 
