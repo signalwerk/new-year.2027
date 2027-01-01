@@ -2,10 +2,8 @@ export const greetings = {
   luan: {
     title: 'Frohes neues Jahr, Luan!',
     message: 'Ich wünsche dir viele schöne Erlebnisse im Jahr 2027. Zum Jahresstart wartet hier ein kleines Spiel auf dich.',
-    invitation: 'Ich würde dich gerne zu einem Überraschungstag einladen. Hast du an diesem Sonntag Zeit?',
-    dates: [
-      { date: '2027-03-14', label: 'Sonntag, 14. März 2027' },
-    ],
+    invitation: 'Hast du am Sonntag, 14. März 2027, Lust auf einen Überraschungstag mit mir?',
+    dates: [],
   },
   neo: {
     title: 'Frohes neues Jahr, Neo!',

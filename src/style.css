@@ -83,12 +83,14 @@ html, body {
 #greeting-dates {
   display: grid;
   gap: 0.35rem;
-  margin: 0.6rem 0 1.25rem;
+  margin: 0.6rem 0 0;
   padding: 0;
   list-style: none;
   font: 700 1.05rem / 1.4 system-ui, sans-serif;
   text-wrap: balance;
 }
+#greeting-dates:empty { display: none; }
+#greeting-start { margin-top: 1.25rem; }
 .game-button {
   min-height: 44px;
   padding: 0.6rem 1.35rem;
