@@ -76,8 +76,9 @@ Jeder Sprung ist gleich hoch. Es kommt also auf den richtigen Moment an.
 Nach einer Runde kannst du deine Schritte mit «Eintragen» unter einem Namen speichern.
 Das Spiel merkt sich pro Browser und Version den zuletzt eingetragenen Namen. Für Neo, Luan und
 die neutrale Version gibt es je zwei Listen. «Beste Runde» zählt den höchsten Einzelwert,
-«Schritte insgesamt» summiert die eingetragenen Runden pro Name. Ohne Verbindung zeigt das
-Spiel die Einträge dieses Browsers. Offene Einträge werden bei der nächsten Verbindung zur
+«Schritte insgesamt» summiert die eingetragenen Runden pro Name. Beide Listen zeigen die
+ersten fünf Plätze. Ohne Verbindung zeigt das Spiel die Einträge dieses Browsers.
+Offene Einträge werden bei der nächsten Verbindung zur
 Rangliste übertragen.
 
 Ein Cloudflare Worker bedient alle drei Versionen über `/leaderboards/neo`, `/leaderboards/luan`

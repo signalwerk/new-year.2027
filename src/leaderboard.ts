@@ -1,4 +1,4 @@
-import { batchLimit, nameLimit, rankRuns, validRun } from './leaderboard-data.ts'
+import { batchLimit, nameLimit, rankingLimit, rankRuns, validRun } from './leaderboard-data.ts'
 import type { Build, Rankings, Run } from './leaderboard-data.ts'
 
 type LocalRun = Run & { synced: boolean }
@@ -56,7 +56,7 @@ export function createLeaderboard(build: Build, restart: () => void, store: {
 
   function render(rankings: Rankings) {
     for (const [list, standings] of [[best, rankings.best], [total, rankings.total]] as const) {
-      list.replaceChildren(...standings.map(({ name, steps }) => {
+      list.replaceChildren(...standings.slice(0, rankingLimit).map(({ name, steps }) => {
         const row = document.createElement('li')
         const player = document.createElement('span')
         const score = document.createElement('strong')

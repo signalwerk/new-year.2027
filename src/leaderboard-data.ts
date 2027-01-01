@@ -6,6 +6,7 @@ export type Rankings = { best: Standing[]; total: Standing[] }
 
 export const nameLimit = 24
 export const batchLimit = 20
+export const rankingLimit = 5
 
 export function validRun(value: unknown): value is Run {
   if (typeof value !== 'object' || value === null) return false
@@ -28,6 +29,6 @@ export function rankRuns(runs: Iterable<Run>): Rankings {
   const rank = (field: 'best' | 'total') => Array.from(players.values(), (player) => ({
     name: player.name,
     steps: player[field],
-  })).sort((a, b) => b.steps - a.steps || a.name.localeCompare(b.name, 'de')).slice(0, 20)
+  })).sort((a, b) => b.steps - a.steps || a.name.localeCompare(b.name, 'de')).slice(0, rankingLimit)
   return { best: rank('best'), total: rank('total') }
 }
