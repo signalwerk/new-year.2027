@@ -84,9 +84,19 @@ function restart() {
 }
 
 if (build !== 'dev') {
-  const { title, message } = greetings[build]
+  const { title, message, invitation, dates } = greetings[build]
   document.querySelector('#greeting-title')!.textContent = title
   document.querySelector('#greeting-message')!.textContent = message
+  document.querySelector('#greeting-invitation')!.textContent = invitation
+  const schedule = document.querySelector('#greeting-dates')!
+  for (const { date, label } of dates) {
+    const item = document.createElement('li')
+    const time = document.createElement('time')
+    time.dateTime = date
+    time.textContent = label
+    item.append(time)
+    schedule.append(item)
+  }
   greeting.addEventListener('cancel', (event) => event.preventDefault())
   document.querySelector('#greeting-start')!.addEventListener('click', () => {
     greeting.close()
@@ -94,6 +104,7 @@ if (build !== 'dev') {
     press()
   })
   greeting.showModal()
+  greeting.scrollTop = 0
 }
 
 canvas.addEventListener('pointerdown', (e) => {

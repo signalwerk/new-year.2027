@@ -76,9 +76,18 @@ html, body {
   font: 700 clamp(2rem, 7vw, 3.3rem) / 1.05 'Allo Round', system-ui, sans-serif;
 }
 #greeting p {
-  margin: 1rem auto 1.5rem;
+  margin: 1rem auto 0;
   max-width: 34ch;
   font: 500 1.1rem / 1.5 system-ui, sans-serif;
+}
+#greeting-dates {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0.6rem 0 1.25rem;
+  padding: 0;
+  list-style: none;
+  font: 700 1.05rem / 1.4 system-ui, sans-serif;
+  text-wrap: balance;
 }
 .game-button {
   min-height: 44px;
