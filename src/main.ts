@@ -1,6 +1,6 @@
 import './style.css'
 import { Band } from './audio.ts'
-import { greetings } from './greetings.ts'
+import { greetingClosing, greetingMessage, greetings } from './greetings.ts'
 import { createLeaderboard } from './leaderboard.ts'
 import { Renderer } from './render.ts'
 import { Sim } from './sim.ts'
@@ -84,19 +84,11 @@ function restart() {
 }
 
 if (build !== 'dev') {
-  const { title, message, invitation, dates } = greetings[build]
+  const { title, invitation } = greetings[build]
   document.querySelector('#greeting-title')!.textContent = title
-  document.querySelector('#greeting-message')!.textContent = message
+  document.querySelector('#greeting-message')!.textContent = greetingMessage
   document.querySelector('#greeting-invitation')!.textContent = invitation
-  const schedule = document.querySelector('#greeting-dates')!
-  for (const { date, label } of dates) {
-    const item = document.createElement('li')
-    const time = document.createElement('time')
-    time.dateTime = date
-    time.textContent = label
-    item.append(time)
-    schedule.append(item)
-  }
+  document.querySelector('#greeting-closing')!.textContent = greetingClosing
   greeting.addEventListener('cancel', (event) => event.preventDefault())
   document.querySelector('#greeting-start')!.addEventListener('click', () => {
     greeting.close()
