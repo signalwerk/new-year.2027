@@ -35,10 +35,10 @@
     <dialog id="leaderboard" class="game-dialog" aria-labelledby="leaderboard-title" aria-describedby="round-result">
       <h1 id="leaderboard-title" tabindex="-1" autofocus>Spiel vorbei</h1>
       <p id="round-result"></p>
-      <form id="score-form">
+      <form id="score-form" autocomplete="off">
         <label for="score-name">Name für die Rangliste</label>
         <div class="score-fields">
-          <input id="score-name" name="name" autocomplete="nickname" required />
+          <input id="score-name" name="leaderboard-alias" autocomplete="off" required />
           <button class="game-button" type="submit">Eintragen</button>
         </div>
       </form>
