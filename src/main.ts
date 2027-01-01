@@ -1,6 +1,7 @@
 import './style.css'
 import { Band } from './audio.ts'
 import { greetings } from './greetings.ts'
+import { createLeaderboard } from './leaderboard.ts'
 import { Renderer } from './render.ts'
 import { Sim } from './sim.ts'
 import type { SimEvent } from './sim.ts'
@@ -11,6 +12,9 @@ const pauseButton = document.querySelector<HTMLButtonElement>('#pause')!
 const muteButton = document.querySelector<HTMLButtonElement>('#mute')!
 const news = document.querySelector<HTMLElement>('#news')!
 const greeting = document.querySelector<HTMLDialogElement>('#greeting')!
+const recipient = window.location.pathname.toLowerCase().replace(/\/index\.html$/, '/').split('/').filter(Boolean).at(-1)
+const build = recipient === 'neo' || recipient === 'luan' ? recipient : 'dev'
+const leaderboard = createLeaderboard(build, restart)
 
 const store = {
   get: (k: string) => {
@@ -33,7 +37,9 @@ const calm = window.matchMedia('(prefers-reduced-motion: reduce)')
 const view = new Renderer(canvas)
 const band = new Band(store.get('single-file.muted') === '1')
 
-let best = Number(store.get('single-file.best')) || 0
+const bestKey = `single-file.best.${build}`
+const legacyBest = build === 'dev' ? store.get('single-file.best') : null
+let best = Number(store.get(bestKey) ?? legacyBest) || 0
 let newBest = false
 let paused = false
 let slowFor = 0
@@ -46,11 +52,12 @@ function onEvent(e: SimEvent) {
     newBest = score > best
     if (newBest) {
       best = score
-      store.set('single-file.best', String(best))
+      store.set(bestKey, String(best))
     }
     slowFor = 0.8
     const record = newBest ? 'Neuer Rekord!' : `Dein Rekord liegt bei ${best} ${best === 1 ? 'Schritt' : 'Schritten'}.`
-    news.textContent = `Spiel vorbei. ${score} ${score === 1 ? 'Schritt' : 'Schritte'}. ${record} Tippe oder drücke die Leertaste für eine neue Runde.`
+    news.textContent = `Spiel vorbei. ${score} ${score === 1 ? 'Schritt' : 'Schritte'}. ${record}`
+    window.setTimeout(() => leaderboard.show(score, best, newBest), 850)
   }
   if (e.type === 'die' && !band.muted) navigator.vibrate?.(e.left ? 25 : 120)
   if (sim.phase !== 'title') band.play(e)
@@ -59,24 +66,25 @@ function onEvent(e: SimEvent) {
 // ---- one button ------------------------------------------------------------
 
 function press() {
+  if (sim.phase === 'over') return
   band.unlock()
   if (paused) {
     paused = false
-    return
-  }
-  if (sim.phase === 'over') {
-    if (sim.overFor < 0.6) return
-    sim = new Sim('play', view.viewW, onEvent)
-    news.textContent = ''
     return
   }
   hops++
   sim.press()
 }
 
-const recipient = window.location.pathname.toLowerCase().replace(/\/index\.html$/, '/').split('/').filter(Boolean).at(-1)
-if (recipient === 'luan' || recipient === 'neo') {
-  const { title, message } = greetings[recipient]
+function restart() {
+  band.unlock()
+  sim = new Sim('play', view.viewW, onEvent)
+  news.textContent = ''
+  canvas.focus()
+}
+
+if (build !== 'dev') {
+  const { title, message } = greetings[build]
   document.querySelector('#greeting-title')!.textContent = title
   document.querySelector('#greeting-message')!.textContent = message
   greeting.addEventListener('cancel', (event) => event.preventDefault())
@@ -99,7 +107,7 @@ canvas.addEventListener('touchstart', (e) => e.preventDefault(), { passive: fals
 
 const KEYS = new Set(['Space', 'ArrowUp', 'Enter', 'KeyW'])
 window.addEventListener('keydown', (e) => {
-  if (greeting.open) return
+  if (greeting.open || leaderboard.open) return
   if (e.metaKey || e.ctrlKey || e.altKey) return
   if (e.code === 'KeyM' && !e.repeat) return toggleMute()
   if ((e.code === 'KeyP' || e.code === 'Escape') && !e.repeat) return pause(!paused)

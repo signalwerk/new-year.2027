@@ -71,6 +71,24 @@ Jeder Sprung ist gleich hoch. Es kommt also auf den richtigen Moment an.
 | `src/audio.ts` | Die Marschkapelle |
 | `tools/playtest.ts` | Mit `npm run playtest` spielt ein Bot viele Runden und zeigt, wo Figuren verloren gehen. |
 
+## Ranglisten
+
+Nach einer Runde kannst du deine Schritte unter einem Namen eintragen. Für Neo, Luan und
+die neutrale Version gibt es je zwei Listen. «Beste Runde» zählt den höchsten Einzelwert,
+«Schritte insgesamt» summiert die eingetragenen Runden pro Name. Ohne Verbindung zeigt das
+Spiel die Einträge dieses Browsers. Offene Einträge werden bei der nächsten Verbindung zur
+Rangliste übertragen.
+
+Ein Cloudflare Worker bedient alle drei Versionen über `/leaderboards/neo`, `/leaderboards/luan`
+und `/leaderboards/dev`. Die Worker-Konfiguration liegt in `worker/wrangler.jsonc`.
+
+    npx wrangler dev --config worker/wrangler.jsonc
+    VITE_LEADERBOARD_URL=http://localhost:8787 npm run dev
+    npx wrangler deploy --config worker/wrangler.jsonc
+
+GitHub Pages liest die veröffentlichte Worker-URL aus der Repository-Variable
+`VITE_LEADERBOARD_URL`. Ohne diese Variable verwendet das Spiel nur den lokalen Speicher.
+
 Die Schrift [Allo](https://allo.joshpuckett.me/) von Josh Puckett steht unter der
 [SIL Open Font License](public/fonts/OFL.txt). Die mitgelieferte Webschrift enthält die
 druckbaren ASCII-Zeichen, deutsche Umlaute, ß, ẞ und das Malzeichen. Sie basiert auf Allo 1.2.5

@@ -59,7 +59,7 @@ html, body {
   overflow: hidden;
   clip-path: inset(50%);
 }
-#greeting {
+.game-dialog {
   width: min(32rem, calc(100% - 2rem));
   max-height: calc(100% - 2rem);
   padding: clamp(1.25rem, 6vw, 2.75rem);
@@ -70,8 +70,8 @@ html, body {
   color: #351c16;
   text-align: center;
 }
-#greeting::backdrop { background: rgb(53 28 22 / 68%); }
-#greeting h1 {
+.game-dialog::backdrop { background: rgb(53 28 22 / 68%); }
+.game-dialog h1 {
   margin: 0;
   font: 700 clamp(2rem, 7vw, 3.3rem) / 1.05 'Allo Round', system-ui, sans-serif;
 }
@@ -80,7 +80,7 @@ html, body {
   max-width: 34ch;
   font: 500 1.1rem / 1.5 system-ui, sans-serif;
 }
-#greeting-start {
+.game-button {
   min-height: 44px;
   padding: 0.6rem 1.35rem;
   border: 2px solid #5b2a16;
@@ -91,4 +91,65 @@ html, body {
   font: 700 1.2rem 'Allo Round', system-ui, sans-serif;
   cursor: pointer;
 }
-#greeting-start:focus-visible { outline: 2px solid #5b2a16; outline-offset: 4px; }
+.game-button:focus-visible { outline: 2px solid #5b2a16; outline-offset: 4px; }
+#leaderboard {
+  width: min(38rem, calc(100% - 2rem));
+  padding: clamp(1rem, 4vw, 2rem);
+  font: 500 1rem / 1.45 system-ui, sans-serif;
+}
+#round-result { margin: 0.5rem 0 1rem; }
+#score-form label {
+  display: block;
+  margin-bottom: 0.35rem;
+  font-weight: 700;
+}
+.score-fields {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+#score-name {
+  width: min(100%, 13rem);
+  min-height: 44px;
+  padding: 0.5rem 0.75rem;
+  border: 2px solid #5b2a16;
+  border-radius: 0.6rem;
+  background: #fffaf0;
+  color: inherit;
+  font: inherit;
+}
+#leaderboard-status {
+  min-height: 1.45em;
+  margin: 0.7rem 0 0.9rem;
+  font-size: 0.88rem;
+}
+.rankings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 0.8rem;
+  margin: 1rem 0 0.75rem;
+}
+.rankings section {
+  padding: 0.65rem 0.85rem;
+  border: 1px solid #d0ae87;
+  border-radius: 0.7rem;
+  text-align: left;
+}
+.rankings h2 {
+  margin: 0;
+  font: 700 1.2rem / 1.2 'Allo Round', system-ui, sans-serif;
+}
+.rankings ol {
+  margin: 0.35rem 0 0;
+  padding-left: 1.45rem;
+  font-variant-numeric: tabular-nums;
+}
+.rankings li { padding: 0.15rem 0; }
+.rankings li span { overflow-wrap: anywhere; }
+.rankings li strong {
+  float: right;
+  margin-left: 0.35rem;
+}
+.rankings li::after { content: ''; display: block; clear: both; }
+#leaderboard-empty { margin: -0.4rem 0 0.9rem; }

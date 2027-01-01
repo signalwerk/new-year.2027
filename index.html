@@ -27,10 +27,34 @@
       </svg>
     </button>
     <p id="news" aria-live="polite"></p>
-    <dialog id="greeting" aria-labelledby="greeting-title" aria-describedby="greeting-message">
+    <dialog id="greeting" class="game-dialog" aria-labelledby="greeting-title" aria-describedby="greeting-message">
       <h1 id="greeting-title"></h1>
       <p id="greeting-message"></p>
-      <button id="greeting-start" type="button" autofocus>Spiel starten</button>
+      <button id="greeting-start" class="game-button" type="button" autofocus>Spiel starten</button>
+    </dialog>
+    <dialog id="leaderboard" class="game-dialog" aria-labelledby="leaderboard-title" aria-describedby="round-result">
+      <h1 id="leaderboard-title" tabindex="-1" autofocus>Spiel vorbei</h1>
+      <p id="round-result"></p>
+      <form id="score-form">
+        <label for="score-name">Name für die Rangliste</label>
+        <div class="score-fields">
+          <input id="score-name" name="name" autocomplete="nickname" required />
+          <button class="game-button" type="submit">Eintragen</button>
+        </div>
+      </form>
+      <p id="leaderboard-status" role="status" tabindex="-1"></p>
+      <button id="play-again" class="game-button" type="button">Noch mal spielen</button>
+      <div class="rankings">
+        <section aria-labelledby="best-scores-title">
+          <h2 id="best-scores-title">Beste Runde</h2>
+          <ol id="best-scores"></ol>
+        </section>
+        <section aria-labelledby="total-steps-title">
+          <h2 id="total-steps-title">Schritte insgesamt</h2>
+          <ol id="total-steps"></ol>
+        </section>
+      </div>
+      <p id="leaderboard-empty">Noch keine Einträge.</p>
     </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
